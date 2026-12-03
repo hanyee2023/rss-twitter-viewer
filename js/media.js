@@ -1,5 +1,28 @@
 // ===== media.js (从 index.html 拆出) =====
 
+// ─── m3u8 跳过片头（2026-11-20 新增）────────────────────────────
+// 【链接级控制】只对加了参数的视频生效，不是全局跳过：
+//   用法：在 m3u8 链接后面加 ?skip=秒数，例如
+//     https://xxx.com/video/abc.m3u8?skip=30   →  该视频从第 30 秒开始加载/播放
+//   支持 ?skip=30 / &skip=30（多参数时）/ #skip=30 三种写法，取值可为小数。
+//   加载前会自动把 skip 参数从链接里剥掉，不影响真实播放地址；分享/收藏时链接带着该参数，
+//   跳片头属性会一起保留。
+//   没加参数的视频完全不跳；有续播进度（看过超过 30 秒）的视频优先恢复进度，也不跳。
+// 全局默认秒数：0 = 关闭（只认链接里的 ?skip= 参数）。若想全站默认跳 N 秒，把 0 改成 N。
+const HLS_SKIP_INTRO_SECONDS = 0;
+
+// 解析链接里的跳片头秒数（无则 0）
+function extractSkipIntro(url){
+    const m = String(url || "").match(/[?&#]skip=(\d+(?:\.\d+)?)\b/i);
+    return m ? parseFloat(m[1]) : 0;
+}
+// 剥离链接里的 skip 参数，得到真实可加载的播放地址
+function stripSkipIntro(url){
+    return String(url || "")
+        .replace(/[?&]skip=\d+(?:\.\d+)?\b/i, "")
+        .replace(/#skip=\d+(?:\.\d+)?\b/i, "");
+}
+
 // 封面回退：原生 <video poster> 加载失败没有 onerror 事件，这里主动探测候选图，
 // 第一张能加载的设为封面。候选顺序：主图（代理/直连）→ data-poster-direct（直连）→ 备用代理。
 // 解决「少部分封面不显示但能播」：代理封面偶发失败回退直连、直连封面失败回退代理。
@@ -651,11 +674,18 @@ function bindCustomMediaControls(video){
 //   mp4 走原生 <video>（无 hls.js），m3u8 仅在 asia.aguea.com 兜底时走此简化路径
 
 function startHlsVideo(video){
-    const rawSources = [fullDecodeXml(video.dataset.src), fullDecodeXml(video.dataset.altSrc)].filter(Boolean);
+    // 剥离链接尾部的跳片头参数（?skip=N / &skip=N / #skip=N），得到真实播放地址；
+    // 秒数随主源/备用源取最大值（备用源通常为同一视频的不同封装，参数一起生效）
+    const skipIntro = Math.max(
+        extractSkipIntro(video.dataset.src),
+        extractSkipIntro(video.dataset.altSrc)
+    );
+    const rawSources = [fullDecodeXml(video.dataset.src), fullDecodeXml(video.dataset.altSrc)].filter(Boolean).map(stripSkipIntro);
     const uniqueSources = [...new Set(rawSources)];
     let sourceIndex = Number(video.dataset.hlsAttempt || 0);
     const streamUrl = uniqueSources[sourceIndex] || uniqueSources[0];
     if(!streamUrl) return;
+    const skipSeconds = skipIntro || HLS_SKIP_INTRO_SECONDS;
 
     // 仅在「用户真正点击播放」时集中带宽（暂停/停止其它视频）
     if(video.dataset.userAttempted === "1"){
@@ -686,6 +716,11 @@ function startHlsVideo(video){
     };
 
     if (video.dataset.hlsLoaded) {
+        // 预载恢复分支：预载是从 0 开始拉的首片，带 skip 参数的视频在这里 seek 到起点，
+        // hls.js 会自动改从目标位置拉取分片（有续播进度时不跳）
+        if(skipSeconds > 0 && parseFloat(video.dataset.savedTime || "0") <= 0 && video.currentTime < skipSeconds){
+            try{ video.currentTime = skipSeconds; }catch(e){}
+        }
         if(video.hlsInstance) video.hlsInstance.startLoad();
         playNow();
         return;
@@ -707,6 +742,10 @@ function startHlsVideo(video){
             capLevelToPlayerSize: true,
             storage: null,
             autoStartLoad: true,
+            // 跳片头：链接带 ?skip=N 且无续播进度时直接从 N 秒开始自动加载（片头分片不下载）。
+            // 注意必须走 config.startPosition —— autoStartLoad:true 下 hls 会自行开始加载，
+            // 事后再手动调 startLoad(N) 属于重复启动会被忽略（实测定位过这个坑）。
+            startPosition: (skipSeconds > 0 && parseFloat(video.dataset.savedTime || "0") <= 0) ? skipSeconds : -1,
             fragLoadingMaxRetry: 6,      // 分片拉取失败容忍度（代理偶发抖动）
             fragLoadingRetryDelay: 800,
             manifestLoadingMaxRetry: 4
@@ -725,6 +764,9 @@ function startHlsVideo(video){
             hls.loadSource(streamUrl);
         });
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            // 跳片头已由 config.startPosition 承担（见上方 new Hls 配置），
+            // 这里只需确保加载已启动（autoStartLoad:true 下此调用为幂等保底）。
+            // 若 skip 超过视频时长，hls 会自动钳制到可用范围，不会报错。
             hls.startLoad();
             video.dataset.hlsLoaded = "1";
             if(video.dataset.preloadMode !== "1"){
@@ -787,6 +829,19 @@ function startHlsVideo(video){
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
         // Safari 原生 HLS
         video.src = streamUrl;
+        // 跳片头（原生路径）：链接带 ?skip=N、无续播进度、时长足够时，元数据就绪后 seek 到 N 秒
+        const skip = skipSeconds;
+        if(skip > 0 && parseFloat(video.dataset.savedTime || "0") <= 0){
+            const seekIntro = ()=>{
+                video.removeEventListener("loadedmetadata", seekIntro);
+                try{
+                    if(!video.duration || video.duration > skip + 5){
+                        video.currentTime = skip;
+                    }
+                }catch(e){}
+            };
+            video.addEventListener("loadedmetadata", seekIntro);
+        }
         const markNativeLoaded = ()=>{
             video.dataset.hlsLoaded = "1";
             video.removeEventListener("loadedmetadata", markNativeLoaded);
