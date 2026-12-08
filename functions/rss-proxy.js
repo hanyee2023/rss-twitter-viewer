@@ -29,7 +29,8 @@ const BUILTIN_RSS_HOSTS = [
   "tutu1.space",
   "freeshare58.com",
   "mmdb.cc",
-  "xiuren100.com"
+  "xiuren100.com",
+  "nicesss.com"
 ];
 
 function normalizeHost(host) {
