@@ -43,7 +43,8 @@ const FORCE_PROXY_HOSTS = [
     "jhfduadgiyhas.com",
     "000355.xyz",
     "919129.xyz",
-    "2025pic.net"
+    "2025pic.net",
+    "nicesss.com"
 ];
 
 function normalizeUrl(rawUrl) {
