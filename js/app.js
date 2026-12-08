@@ -968,6 +968,9 @@ document.getElementById("saveEdit").onclick = function(){
 }
 document.getElementById("cancelEdit").onclick = ()=>editModal.style.display = "none";
 
+// 管理页两个分区的折叠状态（本次页面会话内有效，重渲染时保持）
+const sectionCollapsed = { normal: false, twitter: false };
+
 function renderManage(){
     if(feedList.length === 0){
         feedPanel.innerHTML = `<div class="empty-tip" style="min-height:70vh;display:flex;align-items:center;justify-content:center;flex-direction:column;">暂无订阅源<br>请切换【添加订阅】页面新增RSS链接</div>`;
@@ -986,6 +989,13 @@ function renderManage(){
     // （标记已读 / 编辑 / 删除），见 bindFeedLongPress。
     bindFeedLongPress();
     feedPanel.onclick = async function(e){
+        const toggleBtn = e.target.closest(".sec-toggle-btn");
+        if(toggleBtn){
+            const key = toggleBtn.dataset.section === "twitter" ? "twitter" : "normal";
+            sectionCollapsed[key] = !sectionCollapsed[key];
+            renderManage();
+            return;
+        }
         const markBtn = e.target.closest(".sec-mark-btn");
         if(markBtn){
             const isTwitter = markBtn.dataset.section === "twitter";
@@ -1009,14 +1019,17 @@ function renderManage(){
 // 管理页分区渲染：一个标题栏（颜色区分）+ 该区订阅源列表
 function renderFeedSection(title, feeds, isTwitter){
     const secClass = isTwitter ? "section-twitter" : "section-normal";
+    const secKey = isTwitter ? "twitter" : "normal";
+    const collapsed = !!sectionCollapsed[secKey];
     let html = `
     <div class="feed-section-title ${secClass}">
-        <div class="sec-title-left">${title}<span class="sec-count">${feeds.length} 个</span></div>
-        <button class="sec-mark-btn" data-section="${isTwitter ? "twitter" : "normal"}">全部标记</button>
+        <div class="sec-title-left"><button class="sec-toggle-btn" data-section="${secKey}" title="${collapsed ? "展开" : "折叠"}">${collapsed ? "▼" : "▲"}</button>${title}<span class="sec-count">${feeds.length} 个</span></div>
+        <button class="sec-mark-btn" data-section="${secKey}">全部标记</button>
     </div>`;
     if(feeds.length === 0){
-        return html + `<div class="feed-section-empty">该分类暂无订阅源</div>`;
+        return html + `<div class="feed-section-body" data-section="${secKey}"${collapsed ? ' style="display:none"' : ''}><div class="feed-section-empty">该分类暂无订阅源</div></div>`;
     }
+    html += `<div class="feed-section-body" data-section="${secKey}"${collapsed ? ' style="display:none"' : ''}>`;
     feeds.forEach((f, idx)=>{
         const realIndex = idx + 1;
         const avatarKey = (f.url || "") + "|" + (f.name || "");
@@ -1055,7 +1068,7 @@ function renderFeedSection(title, feeds, isTwitter){
             </div>
         </div>`;
     });
-    return html;
+    return html + `</div>`;
 }
 
 // ─── 长按订阅源唤出小气泡操作菜单（标记已读 / 编辑 / 删除）─────
