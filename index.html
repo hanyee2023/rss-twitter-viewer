@@ -96,7 +96,7 @@ body{
 
 @keyframes vs-shimmer{to{background-position:-200% 0;}}
 
-/* 底部悬浮导航栏（2026-11-19 改版）：矩形大圆角、白色半透明悬浮、滚动自动隐藏 */
+/* 底部悬浮导航栏（2026-11-19 改版）：矩形大圆角、白色半透明悬浮 */
 .bottom-nav-bar{
     position: fixed;
     bottom: 10px;
@@ -218,7 +218,12 @@ body{
     font-size:14px;
     font-weight:bold;
 }
-.feed-section-title .sec-title-left{display:flex;align-items:baseline;gap:6px;}
+.feed-section-title .sec-title-left{display:flex;align-items:center;gap:6px;}
+/* 分区折叠/展开：▲ 当前展开（点击收起），▼ 当前收起（点击展开） */
+.feed-section-title .sec-toggle-btn{
+    background:none;border:none;color:#fff;
+    font-size:12px;line-height:1;padding:2px 3px;cursor:pointer;
+}
 .feed-section-title .sec-count{font-size:12px;font-weight:normal;opacity:.85;}
 .feed-section-title .sec-mark-btn{
     background:rgba(255,255,255,.28);
@@ -1046,9 +1051,9 @@ body{
 <div class="tip-toast" id="slideTip"></div>
 
 <!-- ?v= 版本参数：强制手机浏览器在每次发版后拉取最新 JS，防止新旧文件混用导致脚本崩溃（2026-11-19） -->
-<script src="js/core.js?v=586"></script>
-<script src="js/media.js?v=586"></script>
-<script src="js/feed.js?v=586"></script>
-<script src="js/app.js?v=586"></script>
+<script src="js/core.js?v=587"></script>
+<script src="js/media.js?v=587"></script>
+<script src="js/feed.js?v=587"></script>
+<script src="js/app.js?v=587"></script>
 
 </body></html>
