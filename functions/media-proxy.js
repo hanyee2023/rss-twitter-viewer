@@ -30,7 +30,8 @@ const ALLOW_PROXY_HOSTS = [
   "919129.xyz",
   "2025pic.net",
   "mmdb.cc",
-  "xiuren100.com"
+  "xiuren100.com",
+  "nicesss.com"
 ];
 
 function normalizeHost(host) {
