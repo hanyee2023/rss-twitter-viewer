@@ -10,22 +10,30 @@
 const DEFAULT_MAX_ITEMS = 30;   // 每源每次返回上限：50→30，降低回源解析 CPU（仍保留约 3 天/源 @10条）
 const ABSOLUTE_MAX_ITEMS = 50;  // ?max= 硬上限：100→50，与默认值对齐，避免单请求解析量过大
 
-// Nitter 实例列表（按优先级排序，2026-10-17 实测复核）
-// 实测现状（WebFetch 独立出口）：nitter.cf / nitter.space / nitter.netbub.com / nitter.meowing.monster
-//   均正常返回推文时间线；xcancel.com 直接 fetch failed（疑似失效/加防护）；
-//   asia.aguea.com 已挂 Anubis「Making sure you're not a bot」验证页，返回不了推文。
-// 故把仍存活的 4 个实例前置（前 3 个即覆盖绝大多数场景），失效的 2 个移到末尾仅作储备。
-// 说明：多数实例会屏蔽数据中心 IP（沙箱 curl 返回 000），故以 WebFetch 独立出口交叉验证为准；
-//   状态页（status.d420.de）健康度仅供参考——实测 nitter.pp.ua(98%)/miningtcup.me(93%) 均返回 Bot 验证页，不可用。
+// Nitter 实例列表（按优先级排序，2026-12-15 全量实测复核）
+// 验证方法：WebFetch 独立出口 + 沙箱 curl 直连，两个不同账号（BBCBreaking / OpenAI）交叉测试，
+//   以「能否真实返回新鲜推文时间线」为唯一标准（状态页健康度仅供参考，大量高健康度实例实为验证墙）。
+// 本轮实测（2026-12-15）：
+//   ✅ 可用（返回完整、新鲜时间线，标准 nitter 结构，解析器兼容）：
+//     nitter.space / xcopy.uk / nitter.ip6arpa.uk / nitter.catsarch.com
+//   ❌ 已失效（Cloudflare/Gandalf/Anubis/dogcaptcha/Aragorn 验证墙，或 fetch failed、520、限流）：
+//     nitter.cf、nitterts.pages.dev、nitter.netbub.com、nitter.meowing.monster、xitter.cf、
+//     xcancel.com、asia.aguea.com、nitter.r4fo.com、nitter.mizuki.st、nitter.click、
+//     shitter.privacy2026.st、nitter.mie.foundation、nitter.tiekoetter.com、nitter.femboy.delivery、
+//     nitter.privacyredirect.com
+// 说明：fetchFromNitter 只尝试前 3 个（控制回源 CPU），故把最稳的 3 个前置；其余可用实例作回退储备。
+//   xcopy.uk 是本轮唯一沙箱 curl 也能直连的实例（1.4s），对数据中心 IP 友好，抗封锁能力最强。
 const NITTER_INSTANCES = [
-  'https://nitter.cf',                // 首选：实测正常返回标准 nitter 时间线
-  'https://nitter.space',             // 实测正常，标准 nitter 结构、代理路径已兼容
-  'https://nitterts.pages.dev',       // 2026-11-18 新增：Cloudflare Pages 自建实例，实测返回完整标准时间线（结构同 nitter.cf）
-  'https://nitter.netbub.com',        // 实测正常，作为回退
-  'https://nitter.meowing.monster',   // 实测正常（含 m3u8 视频），作为回退
-  'https://xitter.cf',                // 2026-11-18 储备：teapawt fork，可返回推文但外链/头像被路径重写（xitter.cf/t.co/...），媒体 URL 解码未验证，仅文字兜底
-  'https://xcancel.com',              // 储备：原生 mp4 播放锚点，当前实测 fetch failed，恢复后再启用
-  'https://asia.aguea.com',           // 储备：当前挂 Anubis 验证页返回不了推文，恢复后再启用
+  'https://nitter.space',             // 首选：两账号两轮均返回完整新鲜时间线，标准结构、路径已兼容
+  'https://xcopy.uk',                 // 次选：d420 显示 90% 健康，实测新鲜，唯一不屏蔽数据中心 IP（直连 1.4s）；<video data-url=...mp4> mp4 模式已兼容
+  'https://nitter.ip6arpa.uk',        // 第三：实测返回完整新鲜时间线（d420 中国节点，但状态页标记异常，以实测为准）
+  'https://nitter.catsarch.com',      // 回退：d420 显示 75% 健康，实测返回新鲜时间线，标准 shitter fork 结构
+  // —— 以下为曾验证可用但本轮失效/受限的实例，保留仅作未来恢复储备 ——
+  'https://nitterts.pages.dev',       // 本轮 fetch failed（上轮可用），恢复后再启用
+  'https://nitter.cf',                // 本轮 Cloudflare「Quick check」验证墙
+  'https://xitter.cf',                // 本轮 Cloudflare 验证墙；外链/头像路径重写，仅文字兜底
+  'https://xcancel.com',              // 本轮 fetch failed
+  'https://asia.aguea.com',           // 本轮 Anubis PoW 验证页
 ];
 
 
@@ -299,9 +307,10 @@ function hasTimeline(html) {
 // ─── 方案 A：Nitter HTML 解析（多实例回退）──────────────────────
 async function fetchFromNitter(username, maxItems, diag = []) {
   const hostOf = (b) => b.replace('https://', '');
-  // 限制实例尝试数：回源 CPU 峰值主要来自失败/超时后的反复解析，
-  // 只试前 3 个（xcancel → asia.aguea → nitter.cf）已覆盖绝大多数可用场景。
-  for (const base of NITTER_INSTANCES.slice(0, 3)) {
+  // 限制实例尝试数：回源 CPU 峰值主要来自失败/超时后的反复解析。
+  // 2026-12-15 起试前 4 个（均为实测可用实例），失效实例已移出前 4，不参与重试。
+  // 首个实例成功即 return，故正常场景 CPU 与原来持平；仅大面积失效时才顺延回退。
+  for (const base of NITTER_INSTANCES.slice(0, 4)) {
     try {
       const res = await fetch(base + '/' + username, {
         headers: {
