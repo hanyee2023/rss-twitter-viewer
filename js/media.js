@@ -884,12 +884,21 @@ function bindVideoCover(video){
     if(!cover || cover.dataset.coverBound === "1") return;
     cover.dataset.coverBound = "1";
 
-    // 封面代理失败 → 切直连兜底（回到原来"单图直连能开、代理失败"的场景）
+    // 封面图双向兜底：逐个尝试 data-cover-fallbacks（直连 ↔ 强制代理），
+    // 覆盖"图床域名不在白名单、直连被拦"的普通订阅场景。全部失败则隐藏封面层，
+    // 避免留下浏览器碎图图标（用户反馈的"左上角图片失效图标"）。
     cover.addEventListener("error", ()=>{
-        if(cover.dataset.coverSwappedToDirect === "1") return;
-        cover.dataset.coverSwappedToDirect = "1";
-        const direct = cover.getAttribute("data-cover-direct");
-        if(direct && cover.src !== direct) cover.src = direct;
+        let fbs = [];
+        try{ fbs = JSON.parse(cover.dataset.coverFallbacks || "[]"); }catch(e){}
+        let i = parseInt(cover.dataset.coverIdx || "0", 10);
+        // 跳过与当前 src 相同的候选，避免死循环
+        while(i < fbs.length && fbs[i] === cover.src) i++;
+        if(i < fbs.length && fbs[i]){
+            cover.dataset.coverIdx = String(i + 1);
+            cover.src = fbs[i];
+        }else{
+            cover.style.display = "none";   // 全部失败：宁可露出视频，也不留碎图图标
+        }
     });
 
     const skip = Math.max(

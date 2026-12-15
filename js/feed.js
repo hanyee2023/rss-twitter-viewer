@@ -627,8 +627,15 @@ function buildCard(item, isFav = false){
 
       // 起播封面层：用订阅自带 img 顶住 startPosition seek 期间的黑屏；
       // 放在控制条之后（不破坏 .media-video + .custom-media-controls 相邻选择器），由 media.js 在首帧渲染后淡出。
-      const coverFallbackAttr = posterDirect ? `data-cover-direct="${escapeAttr(posterDirect)}"` : "";
-      const coverLayerHtml = posterProxy ? `<img class="video-cover-layer" src="${escapeAttr(posterProxy)}" ${coverFallbackAttr} alt="">` : "";
+      // 封面 URL 与主 feed 图片完全同一套：主地址=代理/直连，失败后经 data-cover-fallbacks 逐个兜底
+      // （直连 ↔ 强制代理 forceProxy 双向），覆盖"图床域名不在白名单、直连被拦"的普通订阅场景——
+      // 这正是此前封面碎图标/黑屏的根因：旧版兜底只有 data-cover-direct，对非 twimg 图等于同一个直连地址。
+      const coverDirect = posterImg ? cleanMediaUrl(posterImg) : "";
+      const coverSrc = posterImg ? getProxyUrl(posterImg, isFav, "large") : "";
+      const coverForceProxy = coverDirect ? (MEDIA_PROXY_ENDPOINTS[0] + "?url=" + encodeURIComponent(coverDirect) + "&raw=1&twname=large") : "";
+      const coverFallbacks = [...new Set([coverDirect, coverForceProxy])].filter(u => u && u !== coverSrc);
+      const coverFallbackAttr = coverFallbacks.length ? `data-cover-fallbacks='${escapeAttr(JSON.stringify(coverFallbacks))}'` : "";
+      const coverLayerHtml = coverSrc ? `<img class="video-cover-layer" referrerpolicy="no-referrer" decoding="async" ${coverFallbackAttr} src="${escapeAttr(coverSrc)}" alt="">` : "";
       mediaHtml = `<div class="video-single-wrap">
           <video class="media-video" data-m3u8="1" ${proxyVideoAttr}${twRssAttr} preload="none" playsinline ${posterAttr} ${posterDirectAttr} ${posterFallbacksAttr} data-src="${escapeAttr(firstSrc)}" data-alt-src="${escapeAttr(altSrc)}" ${videoFallbacksAttr}>
 </video>${mediaControlsHtml()}${coverLayerHtml}</div>`;
