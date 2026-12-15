@@ -899,43 +899,48 @@ function bindVideoCover(video){
 
     let finished = false;
     const finish = ()=>{ if(finished) return; finished = true; hideVideoCover(video); };
+    // 关键门控：用户没点播放前，封面绝不淡出。
+    // 预加载/进入视口时 HLS 会 seek 到 skip 秒并触发 seeked/playing —— 这些阶段必须忽略，
+    // 否则封面在后台就被提前撤掉，露出的就是正在加载的黑屏（上一版失败的根因）。
+    const userStarted = ()=> video.dataset.userAttempted === "1";
 
-    // 信号1（最准）：首帧真正绘制到屏幕。仅 hls 走 MediaSource 时稳定触发；
-    // 要求 currentTime 已越过片头位置，避免把 seek 前的旧帧当成目标帧。
+    // 信号1（最准）：requestVideoFrameCallback 的 mediaTime = 真正上屏那一帧的时间戳。
+    // 必须用 mediaTime 而非 currentTime —— HLS seek 后 currentTime 会瞬间虚高到 15，
+    // 但那一刻第 15 秒的帧还没解码上屏，据此淡出同样会露出黑屏。
     if(typeof video.requestVideoFrameCallback === "function"){
-        const onFrame = ()=>{
+        const onFrame = (now, metadata)=>{
             if(finished) return;
-            const t = video.currentTime || 0;
-            if(skip <= 0 || t >= skip - 0.4){
-                finish();
+            if(!userStarted()){
+                try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
+                return;
+            }
+            const mt = metadata && typeof metadata.mediaTime === "number" ? metadata.mediaTime : -1;
+            const shown = mt >= 0 ? mt : (video.currentTime || 0);
+            if(shown >= 0 && (skip <= 0 || shown >= skip - 0.5)){
+                finish();   // skip 秒的真实画面已上屏，此刻才撤封面
             }else{
                 try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
             }
         };
-        video.addEventListener("play", ()=>{
-            try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
-        }, {once:true});
+        try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
     }
 
-    // 信号2（兜底）：seeked/playing 后轮询到"已越过 skip 且有可播放帧"。
-    // 兼容不支持 requestVideoFrameCallback 的浏览器（旧版 Android WebView）。
+    // 信号2（兜底，旧 WebView 无 rVFC）：仅用户点击后生效；要求有后续可播放帧(readyState>=3)
+    // 且时间到位，远高于上一版 readyState>=2 的门槛，避免"只有当前一帧但仍黑"时误判。
     const pollReady = ()=>{
         if(finished) return;
+        if(!userStarted()){ setTimeout(pollReady, 200); return; }
         const t = video.currentTime || 0;
-        if(t >= skip - 0.4 && video.readyState >= 2){
+        if((skip <= 0 || t >= skip - 0.5) && video.readyState >= 3){
             finish();
         }else{
             setTimeout(pollReady, 150);
         }
     };
-    video.addEventListener("seeked", ()=>{ setTimeout(pollReady, 60); }, {once:true});
-    video.addEventListener("playing", ()=>{ setTimeout(pollReady, 60); }, {once:true});
+    setTimeout(pollReady, 200);
 
-    // 终极兜底：6 秒后无论状态如何都淡出，杜绝封面因事件丢失永久盖住画面。
-    video.addEventListener("play", ()=>{ setTimeout(finish, 6000); }, {once:true});
-
-    // 暂停/离屏未起播：封面保持显示（上面 fade 只在 play 后触发，符合预期）。
-    // 用户主动停止播放时，若封面此前已隐藏则不恢复——避免反复闪烁，属可接受行为。
+    // 终极兜底：用户点击后 8 秒强制淡出，杜绝封面永久盖住画面。
+    video.addEventListener("play", ()=>{ setTimeout(finish, 8000); }, {once:true});
 }
 
 function initHlsVideo(){
