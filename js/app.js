@@ -180,9 +180,12 @@ function openFavPlayer(item){
         const proxyVideoAttr = preferProxy ? 'data-proxy-video="1"' : "";
         const fbs = preferProxy ? getMediaProxyCandidates(item.videoUrl, true).slice(1).map(u => isTwRss ? u + "&src=twrss" : u) : [];
         const fbAttr = fbs.length ? `data-proxy-fallbacks="${escapeAttr(JSON.stringify(fbs))}"` : "";
+        const coverSrc = posterImg ? getProxyUrl(posterImg, true, "large") : "";
+        const coverDirect = posterImg ? twimgSizedDirect(cleanMediaUrl(posterImg), "large") : "";
+        const coverLayerHtml = coverSrc ? `<img class="video-cover-layer" src="${escapeAttr(coverSrc)}" ${coverDirect ? `data-cover-direct="${escapeAttr(coverDirect)}"` : ""} alt="">` : "";
         inner = `<div class="video-single-wrap" style="width:100%;background:#000;">
             <video class="media-video" data-m3u8="1" ${proxyVideoAttr}${twRssAttr} preload="none" playsinline ${posterAttr} ${posterDirectAttr} ${fbAttr} data-src="${escapeAttr(firstSrc)}" data-alt-src="">
-</video>${mediaControlsHtml()}</div>`;
+</video>${mediaControlsHtml()}${coverLayerHtml}</div>`;
     }else if(item.videoUrl){
         const imgs = [...new Set((item.media && item.media.imgs) || [])];
         const posterImg = item.videoPoster || imgs[0] || "";
@@ -391,8 +394,11 @@ function renderPreviewSlider(imgs, startIndex = 0){
         slide.className = "preview-slide";
         const imgUrl = getProxyUrl(src);
         const imgDirect = cleanMediaUrl(src);
-        const imgFallbacksAttr = hostMatched(src) ? getProxyFallbacksAttr(src) : "";
-        slide.innerHTML = `<img class="preview-img" src="${escapeAttr(imgUrl)}" referrerpolicy="no-referrer" decoding="async" data-direct-src="${escapeAttr(imgDirect)}" ${imgFallbacksAttr} onerror="if(!fallbackMediaProxy(this) && this.dataset.directSrc && this.src!==this.dataset.directSrc){this.src=this.dataset.directSrc;}">`;
+        const isProxy = hostMatched(src);
+        const forceProxy = MEDIA_PROXY_ENDPOINTS[0] + "?url=" + encodeURIComponent(imgDirect) + "&raw=1";
+        // 双向兜底：当前走代理则失败切直连，当前走直连则失败切强制代理
+        const fallbackSrc = isProxy ? imgDirect : forceProxy;
+        slide.innerHTML = `<img class="preview-img" src="${escapeAttr(imgUrl)}" referrerpolicy="no-referrer" decoding="async" data-direct-src="${escapeAttr(imgDirect)}" data-fallback-src="${escapeAttr(fallbackSrc)}" onerror="(function(img){var fb=img.dataset.fallbackSrc;if(fb&&!img.dataset.swapped){img.dataset.swapped='1';img.src=fb;}})(this)">`;
         slide.style.transform = `translateX(${(i - startIndex) * 100}%)`;
         previewWrap.appendChild(slide);
     });
@@ -664,12 +670,16 @@ function parseRSS(xml, sourceName, sourceUrl, cat){
         const addImg = (arr, url) => {
             let cleaned = cleanMediaUrl(url);
             if(!cleaned) return;
-            // 归一化：去掉 Twitter 图片尺寸后缀(:large/:orig 等)与尺寸查询参数，
-            // 让同一张图的不同尺寸变体去重为一张，避免单图条目显示成「两张一样的图」。
-            cleaned = cleaned
-                .replace(/:(large|orig|small|medium|thumb|mini|900x900|4096x4096)(?=$|[?&])/i, '')
-                .replace(/[?&](format|name|width|height)=[^&]*/gi, '')
-                .replace(/\?$/, '');
+            // 尺寸归一化只对 Twitter 图片生效：twimg 的 URL 用 :large 后缀或 name/width/height 参数
+            // 区分尺寸，需要归一到同一张图去重（避免单图显示成「两张一样的图」）。
+            // 普通订阅的图片 URL 里这些参数往往是图床取图必需（缩放/格式/签名），
+            // 无条件删掉会让直连和代理都拿到失效地址 —— 表现为「多图卡片第一张不显示」（2026-12-08 定位）。
+            if(/twimg\.com/i.test(cleaned)){
+                cleaned = cleaned
+                    .replace(/:(large|orig|small|medium|thumb|mini|900x900|4096x4096)(?=$|[?&])/i, '')
+                    .replace(/[?&](format|name|width|height)=[^&]*/gi, '')
+                    .replace(/\?$/, '');
+            }
             if(cleaned) arr.push(cleaned);
         };
 

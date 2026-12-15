@@ -860,6 +860,84 @@ function startHlsVideo(video){
 
 
 
+// ─── 起播封面层：用订阅自带 img 顶住 startPosition seek 期间的黑屏 ───────────────
+// 背景：<video poster> 在 play() 一被调用就被浏览器清掉，而 ?skip=N 时 hls 要现拉分片、
+// 解码第 N 秒首帧（约 2 秒），这段空窗就变成黑屏，用户误以为"第 15 秒那帧成了预览图"。
+// 做法：独立的 <img class="video-cover-layer"> 盖在 video 上，播放后保持显示，
+//   直到首帧真正渲染上屏（requestVideoFrameCallback 最准）再淡出。封面图走代理，
+//   失败自动切直连（data-cover-direct），与既有图片兜底策略一致。
+function hideVideoCover(video){
+    const wrap = video.closest(".video-single-wrap");
+    if(!wrap) return;
+    const cover = wrap.querySelector(":scope > .video-cover-layer");
+    if(!cover || cover.dataset.coverHidden === "1") return;
+    cover.dataset.coverHidden = "1";
+    cover.classList.add("cover-hide");
+    // 淡出动画结束后移除节点，彻底不再遮挡/占内存
+    setTimeout(()=>{ if(cover.parentNode) cover.parentNode.removeChild(cover); }, 260);
+}
+
+function bindVideoCover(video){
+    const wrap = video.closest(".video-single-wrap");
+    if(!wrap) return;
+    const cover = wrap.querySelector(":scope > .video-cover-layer");
+    if(!cover || cover.dataset.coverBound === "1") return;
+    cover.dataset.coverBound = "1";
+
+    // 封面代理失败 → 切直连兜底（回到原来"单图直连能开、代理失败"的场景）
+    cover.addEventListener("error", ()=>{
+        if(cover.dataset.coverSwappedToDirect === "1") return;
+        cover.dataset.coverSwappedToDirect = "1";
+        const direct = cover.getAttribute("data-cover-direct");
+        if(direct && cover.src !== direct) cover.src = direct;
+    });
+
+    const skip = Math.max(
+        extractSkipIntro(video.dataset.src || ""),
+        extractSkipIntro(video.dataset.altSrc || "")
+    ) || 0;
+
+    let finished = false;
+    const finish = ()=>{ if(finished) return; finished = true; hideVideoCover(video); };
+
+    // 信号1（最准）：首帧真正绘制到屏幕。仅 hls 走 MediaSource 时稳定触发；
+    // 要求 currentTime 已越过片头位置，避免把 seek 前的旧帧当成目标帧。
+    if(typeof video.requestVideoFrameCallback === "function"){
+        const onFrame = ()=>{
+            if(finished) return;
+            const t = video.currentTime || 0;
+            if(skip <= 0 || t >= skip - 0.4){
+                finish();
+            }else{
+                try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
+            }
+        };
+        video.addEventListener("play", ()=>{
+            try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
+        }, {once:true});
+    }
+
+    // 信号2（兜底）：seeked/playing 后轮询到"已越过 skip 且有可播放帧"。
+    // 兼容不支持 requestVideoFrameCallback 的浏览器（旧版 Android WebView）。
+    const pollReady = ()=>{
+        if(finished) return;
+        const t = video.currentTime || 0;
+        if(t >= skip - 0.4 && video.readyState >= 2){
+            finish();
+        }else{
+            setTimeout(pollReady, 150);
+        }
+    };
+    video.addEventListener("seeked", ()=>{ setTimeout(pollReady, 60); }, {once:true});
+    video.addEventListener("playing", ()=>{ setTimeout(pollReady, 60); }, {once:true});
+
+    // 终极兜底：6 秒后无论状态如何都淡出，杜绝封面因事件丢失永久盖住画面。
+    video.addEventListener("play", ()=>{ setTimeout(finish, 6000); }, {once:true});
+
+    // 暂停/离屏未起播：封面保持显示（上面 fade 只在 play 后触发，符合预期）。
+    // 用户主动停止播放时，若封面此前已隐藏则不恢复——避免反复闪烁，属可接受行为。
+}
+
 function initHlsVideo(){
     document.querySelectorAll(".media-video[data-m3u8], .media-video-mp4").forEach(video=>{
         if (video.dataset.playerBind) return;
@@ -886,6 +964,8 @@ function initHlsVideo(){
             });
         }
         bindCustomMediaControls(video);
+        // 起播封面层：m3u8 专用（顶住 startPosition seek 黑屏），mp4 用原生 poster 不需要
+        if(video.classList.contains("media-video")) bindVideoCover(video);
         // 优化4：绑定错误自动重试
         bindVideoErrorRetry(video);
         // 优化6：绑定低网速检测

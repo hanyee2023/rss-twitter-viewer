@@ -625,9 +625,13 @@ function buildCard(item, isFav = false){
     const videoFallbacksAttr = videoFallbacks.length > 0 ? `data-proxy-fallbacks="${escapeAttr(JSON.stringify(videoFallbacks))}"` : "";
     const twRssAttr = isTwRss ? ' data-twitter-rss="1"' : "";
 
+      // 起播封面层：用订阅自带 img 顶住 startPosition seek 期间的黑屏；
+      // 放在控制条之后（不破坏 .media-video + .custom-media-controls 相邻选择器），由 media.js 在首帧渲染后淡出。
+      const coverFallbackAttr = posterDirect ? `data-cover-direct="${escapeAttr(posterDirect)}"` : "";
+      const coverLayerHtml = posterProxy ? `<img class="video-cover-layer" src="${escapeAttr(posterProxy)}" ${coverFallbackAttr} alt="">` : "";
       mediaHtml = `<div class="video-single-wrap">
           <video class="media-video" data-m3u8="1" ${proxyVideoAttr}${twRssAttr} preload="none" playsinline ${posterAttr} ${posterDirectAttr} ${posterFallbacksAttr} data-src="${escapeAttr(firstSrc)}" data-alt-src="${escapeAttr(altSrc)}" ${videoFallbacksAttr}>
-</video>${mediaControlsHtml()}</div>`;
+</video>${mediaControlsHtml()}${coverLayerHtml}</div>`;
 }else if(item.videoUrl){
     // MP4视频：单独class media-video-mp4，完全脱离HLS逻辑
     const imgs = [...new Set(item.media.imgs || [])];
@@ -677,14 +681,19 @@ function buildCard(item, isFav = false){
                 const rest = total - 4;
                 overlay = `<div class="img-overlay-more">+${rest}张</div>`;
             }
-            // 原生懒加载（loading=lazy）+ 代理优先：走媒体代理跨域取图，失败由 onerror 回退直连
-            const imgProxy = getProxyUrl(src, isFav) + "&twname=medium";
+            // 原生懒加载（loading=lazy）+ 代理优先，onerror 做【双向兜底】：
+            //   走代理失败 → 切直连；走直连失败 → 切强制代理。
+            // 部分图床域名不在白名单（hostMatched=false → 默认直连），但其图片直连被拦、只有代理能取到，
+            // 之前只有「代理→直连」单向回退，这类图就永远不显示（2026-12-08 定位：普通订阅首图）。
             const imgDirect = cleanMediaUrl(src);
             const imgIsProxy = hostMatched(src);
-            const imgFallbacksAttr = imgIsProxy ? getProxyFallbacksAttr(src, isFav) : "";
+            const imgProxy = getProxyUrl(src, isFav) + "&twname=medium";
+            // 强制代理地址：即使域名不在白名单也构造一份，供直连失败时兜底
+            const forceProxy = MEDIA_PROXY_ENDPOINTS[0] + "?url=" + encodeURIComponent(imgDirect) + "&raw=1";
             const imgSrc = imgIsProxy ? imgProxy : imgDirect;
+            const imgFallbackSrc = imgIsProxy ? imgDirect : forceProxy;
             mediaHtml += `<div class="grid-img-box">
-                <img class="grid-img" referrerpolicy="no-referrer" decoding="async" loading="lazy" data-imggroup='${escapeAttr(JSON.stringify(imgs))}' data-direct-src="${escapeAttr(imgDirect)}" src="${escapeAttr(imgSrc)}" ${imgFallbacksAttr} onerror="(function(img){if(img.dataset.ef)return;img.dataset.ef='1';var b=img.closest('.grid-img-box');if(b)b.classList.add('img-failed');if(!fallbackMediaProxy(img)&&img.dataset.directSrc&&img.src!==img.dataset.directSrc){img.src=img.dataset.directSrc;}})(this)">${overlay}
+                <img class="grid-img" referrerpolicy="no-referrer" decoding="async" loading="lazy" data-imggroup='${escapeAttr(JSON.stringify(imgs))}' data-direct-src="${escapeAttr(imgDirect)}" data-proxy-src="${escapeAttr(forceProxy)}" data-fallback-src="${escapeAttr(imgFallbackSrc)}" src="${escapeAttr(imgSrc)}" onerror="(function(img){var fb=img.dataset.fallbackSrc;if(fb&&!img.dataset.swapped){img.dataset.swapped='1';img.src=fb;return;}var b=img.closest('.grid-img-box');if(b)b.classList.add('img-failed');})(this)">${overlay}
             </div>`;
         })
         mediaHtml += `</div></div>`;
