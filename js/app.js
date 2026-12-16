@@ -905,6 +905,7 @@ document.getElementById("delAllFeed").onclick = function(){
     document.getElementById("clearArticles").checked = true;
     document.getElementById("clearFav").checked = true;
     document.getElementById("clearKeywords").checked = true;
+    document.getElementById("clearCache").checked = true;
     document.getElementById("clearModal").style.display = "flex";
 }
 document.getElementById("cancelClear").onclick = function(){
@@ -915,6 +916,7 @@ document.getElementById("confirmClear").onclick = function(){
     const clearArticles = document.getElementById("clearArticles").checked;
     const clearFav = document.getElementById("clearFav").checked;
     const clearKeywords = document.getElementById("clearKeywords").checked;
+    const clearCache = document.getElementById("clearCache").checked;
 
     if(clearFeeds){
         feedList = [];
@@ -937,18 +939,82 @@ document.getElementById("confirmClear").onclick = function(){
         blockKeywordList = [];
         localStorage.setItem(BLOCK_KEYWORD_KEY, JSON.stringify(blockKeywordList));
     }
-
-    document.getElementById("clearModal").style.display = "none";
-
-    if(clearFeeds && clearArticles && clearFav && clearKeywords){
+    // 清除剩余全部记录/内容/缓存：单源缓存（rss_cache_* 动态多个）、已读、刷新时间、收藏待删暂存
+    if(clearCache){
+        // 1) 逐个删除所有单源 RSS 缓存（键为 rss_cache_ + URL，可能有很多个）
+        try{
+            const keysToRemove = [];
+            for(let i = 0; i < localStorage.length; i++){
+                const k = localStorage.key(i);
+                if(k && k.indexOf(RSS_CACHE_PREFIX) === 0) keysToRemove.push(k);
+            }
+            keysToRemove.forEach(k => localStorage.removeItem(k));
+        }catch(e){ console.warn("清除单源缓存失败：", e); }
+        // 2) 已读记录 + 会话已读
         readLinkSet = new Set();
         sessionStartReadSet = new Set();
         localStorage.removeItem(READ_KEY);
+        // 3) 刷新时间
+        lastRefreshTime = 0;
+        localStorage.removeItem(LAST_REFRESH_KEY);
+        // 4) 收藏待删暂存（sessionStorage）
+        try{ sessionStorage.removeItem("rss_fav_pending"); }catch(e){}
+        if(typeof favPendingRemove !== "undefined" && favPendingRemove) favPendingRemove.clear();
+    }
+
+    document.getElementById("clearModal").style.display = "none";
+
+    // 五项全勾＝恢复出厂：重置所有内存状态，回到主页空状态，与首次打开一致
+    const factoryReset = clearFeeds && clearArticles && clearFav && clearKeywords && clearCache;
+    if(factoryReset){
+        allArticles = [];
+        localCacheArticles = [];
         currentArticles = [];
+        favList = [];
+        feedList = [];
+        blockKeywordList = [];
+        readLinkSet = new Set();
+        sessionStartReadSet = new Set();
+        homeBaselineLinkSet = new Set();
+        filterSourceUrl = "";
+        lastRefreshTime = 0;
         renderedArticleCount = 0;
         renderPageNum = 1;
+        homeIsCached = false;
+        homeArticleHtml = "";
+        if(typeof favPendingRemove !== "undefined" && favPendingRemove) favPendingRemove.clear();
+        // 再从磁盘兜底清一遍，确保没有遗漏的阅读器键
+        try{
+            const readerKeys = [];
+            for(let i = 0; i < localStorage.length; i++){
+                const k = localStorage.key(i);
+                if(k && (k.indexOf("rss_") === 0 || k.indexOf("local_rss_") === 0)) readerKeys.push(k);
+            }
+            readerKeys.forEach(k => localStorage.removeItem(k));
+        }catch(e){}
+        try{
+            const sKeys = [];
+            for(let i = 0; i < sessionStorage.length; i++){
+                const k = sessionStorage.key(i);
+                if(k && k.indexOf("rss_") === 0) sKeys.push(k);
+            }
+            sKeys.forEach(k => sessionStorage.removeItem(k));
+        }catch(e){}
+        // 手动切回主页，避开 showPage 内部的快照恢复/更新检测，确保是纯净空状态
+        pageHome.style.display = "block";
+        pageManage.style.display = "none";
+        pageAdd.style.display = "none";
+        pageFav.style.display = "none";
+        pageSearch.style.display = "none";
+        pageSingle.style.display = "none";
+        currentPage = pageHome;
+        if(typeof allBtns !== "undefined"){
+            allBtns.forEach(b => b.classList.remove("active"));
+            if(typeof btnHome !== "undefined") btnHome.classList.add("active");
+        }
         articleBox.innerHTML = `<div class="empty-tip">暂无内容，请添加订阅源</div>`;
-        showToast("已全部清空，阅读器已重置");
+        mainWrap.scrollTop = 0;
+        showToast("已恢复出厂设置，阅读器已回到初始状态");
     }else{
         showToast("已清除所选内容");
     }
