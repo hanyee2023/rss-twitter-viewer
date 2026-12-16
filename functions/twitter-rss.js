@@ -10,6 +10,14 @@
 const DEFAULT_MAX_ITEMS = 30;   // 每源每次返回上限：50→30，降低回源解析 CPU（仍保留约 3 天/源 @10条）
 const ABSOLUTE_MAX_ITEMS = 50;  // ?max= 硬上限：100→50，与默认值对齐，避免单请求解析量过大
 
+// ── 数据源优先级（2026-12-16 稳定优先改造）────────────────────────
+// A. Xitter 系 RSS 直取（XITTER_RSS_INSTANCES，见下方）：主力，无需过验证墙、数据新鲜、解析轻
+// B. Nitter HTML 解析（下方 NITTER_INSTANCES）：降级兜底，防 Xitter 系同源全挂
+// C. Syndication API：官方后端补充
+// D. KV 归档：历史兜底
+// 稳定性原则：单源单次只打 1 个实例（成功即返回）、新鲜度只标注不重试、归档仅新条目才写，
+//   把 KV 写入压到额度安全区，追求长期稳定运行。
+//
 // Nitter 实例列表（按优先级排序，2026-12-15 全量实测复核）
 // 验证方法：WebFetch 独立出口 + 沙箱 curl 直连，两个不同账号（BBCBreaking / OpenAI）交叉测试，
 //   以「能否真实返回新鲜推文时间线」为唯一标准（状态页健康度仅供参考，大量高健康度实例实为验证墙）。
@@ -36,6 +44,19 @@ const NITTER_INSTANCES = [
   'https://asia.aguea.com',           // 本轮 Anubis PoW 验证页
 ];
 
+
+// Xitter 系 RSS 端点列表（2026-12-16 全量实测复核）——本方案主力数据源。
+// 这些实例与 xitter.cf 同源、共享 X 账号池，但 HTML 页面带 Cloudflare「Quick check」验证墙，
+// 其 /<用户名>/rss 端点却无需验证、直接返回新鲜标准 RSS（实测 NASA 最新为当天推文），
+// 图片/头像均为 pbs.twimg.com 直链，前端解析链完全兼容。
+// 稳定性策略：单源单次只打 1 个实例（成功即返回），失败才顺延下一个；
+//   跨后缀选 4 个，分散同一账号池被 scraper 耗尽导致的 10-40s stall 风险。
+const XITTER_RSS_INSTANCES = [
+  'https://xitter.cf',       // 主：实测 /rss 返回 22 条、当天新鲜数据、图片直链
+  'https://teapaw.org',      // 备：同源跨后缀，实测 /rss 可用
+  'https://nitter.gq',       // 备：同源跨后缀，实测 /rss 可用
+  'https://xitter.gq',       // 备：同源跨后缀，实测 /rss 可用
+];
 
 const SYNDICATION_BASE = 'https://syndication.twitter.com/srv/timeline-profile/screen-name/';
 
@@ -291,9 +312,13 @@ function buildChannelImage(username, avatarUrl) {
   );
 }
 
-// 从已生成的 RSS 文本中反取头像 URL（供 KV 归档合并写入用，归档兜底时也能带上头像）
+// 从 RSS 文本中反取头像 URL（供 KV 归档合并、Xitter RSS 直取用，归档兜底时也能带上头像）
+// 兼容两种 <image> 结构：本项目自生成的 <image><url>...（url 在前），
+// 以及 xitter/nitter 实例的 <image><title>...<link>...<url>...（url 在后）。
 function extractRssAvatar(rss) {
-  const m = String(rss || '').match(/<image>\s*<url>([^<]+)<\/url>/i);
+  const block = String(rss || '').match(/<image>[\s\S]*?<\/image>/i);
+  if (!block) return '';
+  const m = block[0].match(/<url>([^<]+)<\/url>/i);
   return m ? m[1].trim() : '';
 }
 
@@ -319,13 +344,95 @@ function extractLatestItemTime(items) {
   return latest;
 }
 
-// ─── 方案 A：Nitter HTML 解析（多实例回退）──────────────────────
+// ─── 方案 A：Xitter 系 RSS 直取（主力）──────────────────────────
+// 直接抓实例的 /<用户名>/rss，无需过 HTML 页的 Cloudflare 验证墙。
+// 稳定性：单个实例成功即返回，只打 1 个实例；失败才顺延下一个，分散账号池压力。
+async function fetchFromXitterRss(username, maxItems, diag = []) {
+  const hostOf = (b) => b.replace('https://', '');
+  const now = Date.now();
+
+  for (const base of XITTER_RSS_INSTANCES) {
+    try {
+      const res = await fetch(base + '/' + username + '/rss', {
+        headers: {
+          'User-Agent': FETCH_UA,
+          'Accept': 'application/rss+xml, application/xml, text/xml',
+        },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT),
+        redirect: 'follow',
+      });
+      if (!res.ok) {
+        diag.push(`${hostOf(base)}/rss: HTTP ${res.status}`);
+        continue;
+      }
+      const xml = await res.text();
+
+      // 验证墙 / 非 RSS 检测（失败立即换下一个实例）
+      if (xml.includes('Just a moment') || xml.includes('Quick check')
+          || xml.includes('Making sure you') || xml.includes('challenge-platform')) {
+        diag.push(`${hostOf(base)}/rss: 验证墙`);
+        continue;
+      }
+      if (!xml.includes('<rss') || !xml.includes('<item>')) {
+        diag.push(`${hostOf(base)}/rss: 非RSS内容`);
+        continue;
+      }
+
+      const items = xml.match(/<item>[\s\S]*?<\/item>/g) || [];
+      if (items.length === 0) {
+        diag.push(`${hostOf(base)}/rss: 无条目`);
+        continue;
+      }
+
+      const avatarUrl = extractRssAvatar(xml);
+      const host = hostOf(base);
+      const hostEsc = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // 把实例域名归一到 x.com：item 的 <link> → x.com/...，正文 t.co 还原为 t.co
+      // 图片/头像本身是 pbs.twimg.com 直链，不受影响。
+      const normalized = items.slice(0, maxItems).map(it => {
+        let s = it;
+        s = s.replace(new RegExp('(https?://)' + hostEsc + '/t\\.co/', 'g'), '$1t.co/');
+        s = s.replace(/(<link>)https?:\/\/[^/]+\//g, '$1https://x.com/');
+        return s;
+      });
+
+      const rss =
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<rss version="2.0">\n' +
+        '<channel>\n' +
+        '<title>@' + username + ' / Twitter</title>\n' +
+        '<link>https://x.com/' + username + '</link>\n' +
+        '<description>Twitter 时间线 - @' + username + '（via ' + host + '/rss）</description>\n' +
+        '<language>zh-CN</language>\n' +
+        buildChannelImage(username, avatarUrl) +
+        '<lastBuildDate>' + new Date().toUTCString() + '</lastBuildDate>\n' +
+        normalized.join('\n') + '\n' +
+        '</channel>\n' +
+        '</rss>';
+
+      // 新鲜度：只标注、不换实例（稳定优先，避免为追新反复回源打爆账号池）
+      const latestTs = extractLatestItemTime(normalized);
+      let out = rss;
+      if (latestTs && (now - latestTs) > STALE_THRESHOLD_MS) {
+        const days = Math.max(1, Math.round((now - latestTs) / 86400000));
+        out = rss.replace(/(<description>[^<]*)/, `$1｜注意：最新内容约 ${days} 天前，源站缓存滞后`);
+      }
+      return out;
+    } catch (e) {
+      diag.push(`${hostOf(base)}/rss: ${e && e.message ? e.message : 'fetch失败'}`);
+      continue;
+    }
+  }
+  return null;
+}
+
+// ─── 方案 B：Nitter HTML 解析（降级兜底）──────────────────────
 async function fetchFromNitter(username, maxItems, diag = []) {
   const hostOf = (b) => b.replace('https://', '');
   const now = Date.now();
-  // 新鲜度机制：某实例返回结构完整但内容陈旧的快照时，不再立即采纳，而是记录下来继续试下一个实例。
-  // bestStale 保存「相对最新」的一份陈旧数据，若所有实例都只给旧数据，最后兜底返回它并标注滞后。
-  let bestStale = null;
+  // 稳定优先：新鲜度只做标注、不换实例重试。
+  // 旧版「数据旧就继续试下一个实例」会为一个源连打 4 个实例，放大 CPU 与上游账号池压力，
+  // 与「长期稳定不超限」目标冲突。现在首个成功实例即返回；若数据陈旧仅在 description 标注。
   // 限制实例尝试数：回源 CPU 峰值主要来自失败/超时后的反复解析。
   // 2026-12-15 起试前 4 个（均为实测可用实例），失效实例已移出前 4，不参与重试。
   // 首个「新鲜」实例成功即 return，正常场景 CPU 与原来持平；仅遇到旧快照/大面积失效时才顺延回退。
@@ -391,15 +498,11 @@ async function fetchFromNitter(username, maxItems, diag = []) {
         '</channel>\n' +
         '</rss>';
 
-      // 新鲜度校验：实例可能返回结构完整、但最新推文是几天前的旧快照（不同账号新鲜度不同）。
-      // 若最新一条距今超过阈值，判定为陈旧——不立即 return，记录下来继续试下一个实例。
+      // 新鲜度只标注、不换实例（稳定优先）：首个成功实例直接返回，陈旧只在描述里提示。
       const latestTs = extractLatestItemTime(items);
       if (latestTs && (now - latestTs) > STALE_THRESHOLD_MS) {
-        diag.push(`${hostOf(base)}: 数据陈旧(最新 ${new Date(latestTs).toISOString().slice(0, 10)})`);
-        if (!bestStale || latestTs > bestStale.latestTs) {
-          bestStale = { rss, latestTs, host: hostOf(base) };
-        }
-        continue;
+        const days = Math.max(1, Math.round((now - latestTs) / 86400000));
+        return rss.replace(/(<description>[^<]*)/, `$1｜注意：该源最新内容约 ${days} 天前，源站缓存滞后`);
       }
 
       return rss;
@@ -409,16 +512,6 @@ async function fetchFromNitter(username, maxItems, diag = []) {
     }
   }
 
-  // 所有实例都失败或只返回陈旧数据：取「相对最新」的一份兜底返回，并在 description 标注滞后，
-  // 让用户知道内容可能不是最新的（好过返回空 feed 或完全停更）。
-  if (bestStale) {
-    const days = Math.max(1, Math.round((now - bestStale.latestTs) / 86400000));
-    const marked = bestStale.rss.replace(
-      /(<description>[^<]*)/,
-      `$1｜注意：该源最新内容约 ${days} 天前，Nitter 各实例缓存均滞后`
-    );
-    return marked;
-  }
   return null;
 }
 
@@ -1000,9 +1093,23 @@ async function updateArchive(kv, username, freshItems, avatarUrl) {
         return link && !seen.has(link);
       }),
     ].slice(0, ARCHIVE_MAX_ITEMS);
+    const nextAvatar = avatarUrl || oldAvatar || '';
+
+    // 省 KV 写入额度：只有真正出现新条目、或头像变化时才写。
+    // 回源成功但内容与归档完全一致（如 3 小时内无新推文）时跳过写入——
+    // 归档 TTL 7 天，读取时会续不上最新过期时间也不影响，因为内容本就没变。
+    const oldLinks = new Set(old.map(extractItemLink).filter(Boolean));
+    const hasNewItem = freshItems.some(it => {
+      const link = extractItemLink(it);
+      return link && !oldLinks.has(link);
+    });
+    if (!hasNewItem && nextAvatar === oldAvatar && merged.length === old.length) {
+      return;
+    }
+
     await kv.put(archKey, JSON.stringify({
       items: merged,
-      avatar: avatarUrl || oldAvatar || '',
+      avatar: nextAvatar,
     }), { expirationTtl: ARCHIVE_TTL });
   } catch (e) {
     console.warn('twitter-rss 归档写入失败（不影响本次返回）：', e);
@@ -1110,12 +1217,19 @@ export async function onRequest({ request, env }) {
     }
   }
 
-  // 方案 A：尝试 Nitter HTML 解析（多实例依次回退），记录每个实例的诊断
+  // 方案 A（主力）：Xitter 系 RSS 直取——无需过验证墙、数据新鲜、解析轻。
+  // 诊断信息统一记入 nitterDiag，供最终错误提示与观测使用。
   const nitterDiag = [];
-  let rss = await fetchFromNitter(username, maxItems, nitterDiag);
+  let rss = await fetchFromXitterRss(username, maxItems, nitterDiag);
   let gotReal = !!rss;
 
-  // 方案 B：所有 Nitter 实例失败，回退到 Syndication API
+  // 方案 B：Xitter RSS 全失败，回退到 Nitter HTML 解析（多实例依次回退）
+  if (!rss) {
+    rss = await fetchFromNitter(username, maxItems, nitterDiag);
+    gotReal = !!rss;
+  }
+
+  // 方案 C：Xitter + Nitter 全失败，回退到 Syndication API
   if (!rss) {
     const syn = await fetchFromSyndication(username, maxItems);
     gotReal = !!syn;
@@ -1124,7 +1238,7 @@ export async function onRequest({ request, env }) {
     }
   }
 
-  // 方案 C：Nitter + Syndication 全失败 → 读 KV 归档兜底，返回历史条目而非空 feed
+  // 方案 D：以上全失败 → 读 KV 归档兜底，返回历史条目而非空 feed
   let archiveFallback = false;
   if (!rss) {
     const archived = await readArchive(kv, username);
@@ -1135,7 +1249,7 @@ export async function onRequest({ request, env }) {
       const detail = nitterDiag.length ? nitterDiag.join('；') : '未知原因';
       rss = buildEmptyRss(
         username,
-        `所有 Nitter 实例均不可用（${detail}），且 Syndication API 也失败。可能是实例失效或 Twitter 风控限制，请稍后重试，或检查 NITTER_INSTANCES 实例列表。`
+        `所有数据源均不可用（Xitter RSS / Nitter HTML / Syndication）（${detail}）。可能是实例失效或 Twitter 风控限制，请稍后重试。`
       );
     }
   }
