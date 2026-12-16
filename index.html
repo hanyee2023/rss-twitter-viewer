@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html data-page-node-id="s1817rihH8cjZDrcmJ8A2w" lang="zh-CN"><head data-page-node-id="9DpWmG7tLJxKOsZo5QWRXz">
-<script data-page-node-id="GmAFaLgnBqcUodjKsLFi9n" src="/page/page_comm/inject.js"></script>
-<meta data-page-node-id="eRlYnJJwemMMGMO4XaG9Bw" charset="UTF-8">
-<meta data-page-node-id="D4nuMidZb34iebUv7nNLaO" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport">
-<title data-page-node-id="LfbYc7DAwZq3T1b5aygse2" data-pnid-children="pL9yqCtOs7jLV14M9eS5Cw">RSS媒体阅读器</title>
-<!--pnid:AWtYMdp6SQtvF6EVZbZNZx--><!-- hls.js 改为「同源自托管」（v1.7.3），文件为 js/hls.min.js。原因：
+<html data-page-node-id="soUhXst6GqUhCz28YHX9G5" lang="zh-CN"><head data-page-node-id="7a2EEr1X2T59ZVRWxKw5Y4">
+<script data-page-node-id="KboXAuMzA7srqinRvTrFDe" src="/page/page_comm/inject.js"></script>
+<meta data-page-node-id="YmN4ii6rPXmLrO5vlYdVZ2" charset="UTF-8">
+<meta data-page-node-id="B6z7jTK9LV39GQPuBzy6B9" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport">
+<title data-page-node-id="qDrpFdwIwYNUVxnj7ThK7L" data-pnid-children="IOCGWr3mYg3XgyTmPkl73A">RSS媒体阅读器</title>
+<!--pnid:fS8cBqVJectyJhHs99564L--><!-- hls.js 改为「同源自托管」（v1.7.3），文件为 js/hls.min.js。原因：
      ① 不再依赖 unpkg CDN —— 国内网络下该 CDN 超时/被拦截会导致所有 m3u8 视频无法播放；
      ② 版本锁定在自己的仓库，不受 CDN 删版本/改内容影响。
      升级方式：从 https://unpkg.com/hls.js@<版本>/dist/hls.min.js 下载后覆盖 js/hls.min.js，
      并同步更新本注释里的版本号。 -->
-<script data-page-node-id="yXHmpJVwoAJ1qeywTYEexR" src="js/hls.min.js"></script>
-<style data-page-node-id="2XYTyNjvGKZgnEwdeYcGPK" data-pnid-children="DNNdaIC9Y2wkqt8ufL4il5">
+<script data-page-node-id="sgUjYTSp9UVZUtViPFvwNn" src="js/hls.min.js"></script>
+<style data-page-node-id="bUX5G0IjVpJKwRyyGaCX1K" data-pnid-children="oWTkBM6ka8AQj9KUjUfDkw">
 *{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto;}
 html {
   touch-action: manipulation;
@@ -599,24 +599,6 @@ body{
     object-fit: cover;
     cursor:pointer;
 }
-/* 起播封面层：用订阅自带的 img 顶住 startPosition seek 期间的黑屏。
-   等第 15 秒首帧真正渲染出来后淡出。放在控制条之后，z-index 介于 video 与控制条(3)之间。 */
-.video-cover-layer{
-    position:absolute;
-    inset:0;
-    width:100%;
-    height:100%;
-    object-fit:cover;
-    z-index:2;
-    pointer-events:none;
-    transition:opacity .2s ease;
-    background:#000;
-    color:transparent;   /* 图片加载失败时不显示 alt 文字 */
-    font-size:0;         /* 不渲染浏览器默认的碎图占位文字 */
-}
-.video-cover-layer.cover-hide{
-    opacity:0;
-}
 .media-video::-webkit-media-controls-start-playback-button,
 .media-video-mp4::-webkit-media-controls-start-playback-button{
     display:none !important;
@@ -906,173 +888,173 @@ body{
 </style>
 
 </head>
-<body data-page-node-id="jFFvFRoILRNJp9dGxI74pY">
-<div data-page-node-id="rWCf0RtwxvB4J2vlBNC8u0" class="main-wrap">
-    <div data-page-node-id="YxzJaRvP3Uanq28X1oblux" class="page-home" id="pageHome" style="display:block">
-        <div data-page-node-id="hTLR2NvsbVoFapbDfenFPn" id="articleBox"><div data-page-node-id="z4u8LPe03bamXT52HUrIGn" class="empty-tip"><!--pnid:lPI1VmLXnruFtbP3Ul4VSU-->暂无文章内容</div></div>
+<body data-page-node-id="b0pCLRZXslWFQKFpslKnIM">
+<div data-page-node-id="gIQbsm73vBwIvreXHaea7t" class="main-wrap">
+    <div data-page-node-id="1mrhTJvjcOl5o7irFgbIS5" class="page-home" id="pageHome" style="display:block">
+        <div data-page-node-id="V410WZZapKf995ZwKyoDTe" id="articleBox"><div data-page-node-id="SSbdvJna8eHzgK4DnZpruF" class="empty-tip"><!--pnid:F8iw81UWngv8nKu2Dyi7JL-->暂无文章内容</div></div>
     </div>
-    <div data-page-node-id="XtdtfLwXaaW1ldvffRQ8Ip" class="page-single" id="pageSingle" style="display:none">
-        <div data-page-node-id="RwJc9Nl1CmPU3L4rXVKjIN" id="articleBoxSingle"><div data-page-node-id="8zKqUDMtfZ2Cz8ObtARbks" class="empty-tip"><!--pnid:gx9dU2LtE1wFQncncT6XZ8-->暂无文章内容</div></div>
+    <div data-page-node-id="E1Cp93zfiN8P7j9lKjf3hX" class="page-single" id="pageSingle" style="display:none">
+        <div data-page-node-id="vsa4AcM47nEm4vUcpIpZRP" id="articleBoxSingle"><div data-page-node-id="uf4X2zsf8KCfB6uhn2r3hx" class="empty-tip"><!--pnid:09njtVSAu5E56TtMj3bE6P-->暂无文章内容</div></div>
     </div>
-    <div data-page-node-id="mVVLgyvKE0t3HIZDHhf45O" class="page-manage" id="pageManage" style="display:none">
-        <div data-page-node-id="jvAcK2oWaj5qiCY4qMh34y" class="page-title"><!--pnid:wXqQADEec1VBaR3Re6XxL1-->管理订阅</div>
-        <div data-page-node-id="WWw9zO74TPk49gT737P847" class="feed-top-op">
-    <button data-page-node-id="6HqDLO69MPoJNSsCVDR3K1" id="importFeed"><!--pnid:CQwAouimINDIUt2GfZrAq7-->一键导入</button>
-    <button data-page-node-id="NbNEY1GJxKIQfXIgOPtCvF" id="exportAllBtn"><!--pnid:udAu3rhdBcNzzIegx1NEje-->一键导出</button>
-    <button data-page-node-id="pMryFVkL8YCFLyOBmvqrRp" id="delAllFeed"><!--pnid:wbeoLor4zMpNbyAfojvb15-->一键清空</button>
-    <input data-page-node-id="1jwok3ktQv1JMf3kiT6p7z" accept=".json" id="importFileInput" type="file" style="position:absolute; opacity:0; width:1px; height:1px; pointer-events:none">
+    <div data-page-node-id="dQQtpwaBBwNx1tszbVeMw8" class="page-manage" id="pageManage" style="display:none">
+        <div data-page-node-id="OKFeGWdahpf9ZEVIpNZhLD" class="page-title"><!--pnid:E72A0DkZ8ssu7kkPbXj9Jr-->管理订阅</div>
+        <div data-page-node-id="vywNoLUG7FTzgFrN5g3TZz" class="feed-top-op">
+    <button data-page-node-id="HFbOo53uT9GemMmTtyWGnJ" id="importFeed"><!--pnid:iWfC0MldDECFJbftJUkKah-->一键导入</button>
+    <button data-page-node-id="99Vmog9fLQ8eeigOX9I2NB" id="exportAllBtn"><!--pnid:586PnOIHpcYRK5hKjb1dz6-->一键导出</button>
+    <button data-page-node-id="KGlcvZodIG4wrS9HdRXWGI" id="delAllFeed"><!--pnid:JYhNJ84uCrnjjDnc9pKtN9-->一键清空</button>
+    <input data-page-node-id="Ou8EsarDMYZLkU6ocLiM9l" accept=".json" id="importFileInput" type="file" style="position:absolute; opacity:0; width:1px; height:1px; pointer-events:none">
 </div>
-        <div data-page-node-id="rEnQR5OyvlXW7zoa255KCA" class="feed-list" id="feedPanel"></div>
+        <div data-page-node-id="wJyoMsxqtfSmWQCqj8zn4w" class="feed-list" id="feedPanel"></div>
     </div>
-    <div data-page-node-id="cNelo5CuIH0u1EjdlYrpi1" class="page-add" id="pageAdd" style="display:none">
-        <div data-page-node-id="il5weiP2SumUrg9TnsXKIe" class="page-title"><!--pnid:9XncM55fSNrl2cO9Eq3qXS-->添加订阅</div>
-        <div data-page-node-id="tkRw3jPRIASBN3Y77qUhrn" class="add-feed-form">
-            <div data-page-node-id="0mO8krQTB6Gmj4wrDiLIwZ" class="keyword-block-title"><!--pnid:oS1UKEtM4oZr9HwI1fMLE8-->添加新订阅</div>
-            <div data-page-node-id="CNIv4EQHli9FAeT0CLoYnK" class="add-feed-row">
-                <input data-page-node-id="9Wb2fIgVptq0F355dYd3Jl" id="feedUrl" placeholder="粘贴标准RSS订阅链接">
+    <div data-page-node-id="aHRjvwkmESwehYbDw5Y8hV" class="page-add" id="pageAdd" style="display:none">
+        <div data-page-node-id="Df1qlExZbQFKCcQQXvpfIq" class="page-title"><!--pnid:xsKifcJadYdVmCPSVtya28-->添加订阅</div>
+        <div data-page-node-id="B7eQyEDRRQN7ZrE2bgqyJR" class="add-feed-form">
+            <div data-page-node-id="53thS2DRhMnpnjugVA7Onq" class="keyword-block-title"><!--pnid:wysrFDOsKpmeQqmeCKsGXz-->添加新订阅</div>
+            <div data-page-node-id="f2WlgBFXcTJUI3PQVxE0Mq" class="add-feed-row">
+                <input data-page-node-id="XeRWLHa2GzW71FP6E0qk0a" id="feedUrl" placeholder="粘贴标准RSS订阅链接">
             </div>
-            <div data-page-node-id="YvUiLYITRgn1RZgekCspLa" class="add-feed-row">
-                <input data-page-node-id="R14Rzj7roy9Fo14X4zhnon" id="feedName" placeholder="自定义订阅名称" style="flex:1">
-                <button data-page-node-id="KYnGItIAFaXYEaQTpfxmiv" id="confirmAdd"><!--pnid:LIukxj19NNPjANRJIuwZAX-->添加</button>
-            </div>
-        </div>
-        <div data-page-node-id="KXqLNGX7v80LPgCRN6DGHz" class="twitter-block-section">
-            <div data-page-node-id="q6U7sO5ZaGbs0ZvSvo6jYV" class="keyword-block-title"><!--pnid:B8428UXUYt2xiucEY3Ay8i-->添加 Twitter 订阅</div>
-            <div data-page-node-id="ZQnP50KYp8NNbml1dfhgzq" class="add-feed-row">
-                <input data-page-node-id="8LYhiN6UrZ2XAjbXwg0e83" id="twitterUserInput" placeholder="输入 Twitter 用户名">
-                <button data-page-node-id="uujR92fGXYltxHwLjPmT9A" id="confirmAddTwitter"><!--pnid:i1nJ8i0VhTYiDDL05gqADB-->添加</button>
+            <div data-page-node-id="9ENgGFT7mcR0ErNOCuF1nu" class="add-feed-row">
+                <input data-page-node-id="gWHSRPaTR7UOEJaxVigVyj" id="feedName" placeholder="自定义订阅名称" style="flex:1">
+                <button data-page-node-id="xrKJqzTwSUYoj72fAuZQCt" id="confirmAdd"><!--pnid:PQdbB1Ouws2nRttaJuQEFy-->添加</button>
             </div>
         </div>
-        <div data-page-node-id="IzbkX6RQWbYS3C6KUnwHRw" class="keyword-block-section">
-            <div data-page-node-id="UL15gskcPPx7OpXIR3qFSl" class="keyword-block-title"><!--pnid:yJK8QceW6HsGOZe8gvsilK-->关键字屏蔽</div>
-            <div data-page-node-id="k5DJG3qZlJbwSo52tH7A85" class="add-feed-row">
-                <input data-page-node-id="ppS2N6eoqz5BXdoPkJJPDy" id="blockKeywordInput" placeholder="输入要屏蔽的关键字">
-                <button data-page-node-id="3rRPZTC2LD54QCPSRLSvYg" id="addKeywordBtn"><!--pnid:EPVhw9xmpCJ8WGRpcQyCDB-->添加</button>
+        <div data-page-node-id="DMZVRssNTcFTdfnrJ04mBS" class="twitter-block-section">
+            <div data-page-node-id="sqgF34pNJwXp1MDj5hY9Ca" class="keyword-block-title"><!--pnid:i195tmk1XipdQ1KoKgKHgp-->添加 Twitter 订阅</div>
+            <div data-page-node-id="KqV82VBKPftb1WC7y1AHQq" class="add-feed-row">
+                <input data-page-node-id="zQyzq4Ei15lY7k0CDBDS8C" id="twitterUserInput" placeholder="输入 Twitter 用户名">
+                <button data-page-node-id="I9ZdB2jjsXtMs6gYiuzWpC" id="confirmAddTwitter"><!--pnid:cnm77Isey3pNfBxz5vcXJY-->添加</button>
             </div>
-            <div data-page-node-id="tCd2eadoBQXfpHgIKm3I3T" class="keyword-list" id="keywordList"><div data-page-node-id="Z342oXqZikcHLniI4h1QLp" style="color:#999; font-size:13px; padding:8px 4px"><!--pnid:JBIQazRWLWEzpvXvaWmbRv-->暂无屏蔽关键字</div></div>
+        </div>
+        <div data-page-node-id="i7RBqVsxOxjcfqRY0fjn24" class="keyword-block-section">
+            <div data-page-node-id="q9Gb52IsvjlF1YOsDsRasB" class="keyword-block-title"><!--pnid:y1135gt1FXrThzNN0FoXMX-->关键字屏蔽</div>
+            <div data-page-node-id="NZaxFsclmtGhISiSIxXqI7" class="add-feed-row">
+                <input data-page-node-id="ZwxJZfF8gzAWeSlPVYuiJ7" id="blockKeywordInput" placeholder="输入要屏蔽的关键字">
+                <button data-page-node-id="FXDLRTNks5bJ36MSxQB3B9" id="addKeywordBtn"><!--pnid:CMvyLqe0Tz0R6xkItdkNJ9-->添加</button>
+            </div>
+            <div data-page-node-id="H4CNwmHhmgT0gRkpKgd4I0" class="keyword-list" id="keywordList"><div data-page-node-id="cBUfiTjP3rQ7M21lweHKi1" style="color:#999; font-size:13px; padding:8px 4px"><!--pnid:iIhw5kNdrAxObwW6z9EwDt-->暂无屏蔽关键字</div></div>
         </div>
     </div>
-    <div data-page-node-id="2N0Sjlgz2XB5iY12lkeLKm" class="page-fav" id="pageFav" style="display:none"><div data-page-node-id="8jLUU3TtAmzq3ikmuNpndv" class="page-title"><!--pnid:RHkMweHzeZv1ImopiKkOCM-->我的收藏</div><div data-page-node-id="pea9QOKBmuuj7QIuQagndZ" id="favPanel"></div></div>
-    <div data-page-node-id="Bn3LIjgmi8xIDZU5er5nkG" class="page-search" id="pageSearch" style="display:none">
-        <div data-page-node-id="XpMRRbUjA2IkN69QPbt1Q4" class="page-title"><!--pnid:AQGwzpX3INDgZbQm8CBkVu-->内容搜索</div>
-        <div data-page-node-id="ETYKdaEBFhbaazUG7xbrAn" style="padding:12px">
-            <input data-page-node-id="7JyKBP630vqWPD8AcR7lxo" id="searchInput" placeholder="输入关键词精确匹配标题" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ddd; font-size:16px">
-            <div data-page-node-id="ScjTB1ctlALC1BTrLjfFQv" id="searchResultBox"></div>
-        </div>
-    </div>
-</div>
-
-<div data-page-node-id="n8F3GBCOPa4iSdxXHZaiaP" class="bottom-nav-bar">
-    <button data-page-node-id="0zKOMEovibjZti4zOaU1PU" class="active" id="btnHome">
-        <svg data-page-node-id="HQkmvzIqtPUwzcHxbqObFz" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
-            <path data-page-node-id="DLKQJNabtJncwxEoI3XEjs" d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-            <polyline data-page-node-id="0ns5wPGT1i15NkssTVWnDw" points="9 22 9 12 15 12 15 22"></polyline>
-        </svg>
-        <span data-page-node-id="BnV3xm5kNLDeBdkj4DYHOX" class="nav-label"><!--pnid:ABIMOrSs616rvZETd3TDlV-->主页</span>
-    </button>
-    <button data-page-node-id="ki9uIuVDlyl8pJgQEvHM69" class id="btnSearch">
-        <svg data-page-node-id="STxeMB281heLzp402ePpeq" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
-            <circle data-page-node-id="450ZsPVsFE34sBJQ3f92qy" cx="11" cy="11" r="8"></circle>
-            <path data-page-node-id="OcXE55UqeC1Qd1QL2s2wAA" d="m21 21-4.35-4.35"></path>
-        </svg>
-        <span data-page-node-id="OeNi6xWxwAKhagkvafe32S" class="nav-label"><!--pnid:ZDMU3Hg8THC49C6CrNWxCC-->搜索</span>
-    </button>
-    <button data-page-node-id="tcPHfsWU15Z5qgwi3TqbQN" class id="btnAdd">
-        <svg data-page-node-id="MU1mEQ0sWwmLegGR5Y6mjc" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
-            <path data-page-node-id="MNSF6OAP3H1uPBmWItdNeZ" d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-            <path data-page-node-id="t2m34Lz9Z1hWZZ9LOJNLDp" d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"></path>
-        </svg>
-        <span data-page-node-id="LkvxoDmWasoEzfrhTvO9ir" class="nav-label"><!--pnid:Gn5sRtaktXYLcTPyuMsZef-->添加</span>
-    </button>
-    <button data-page-node-id="0CuENOzywXOPgytpeoD676" class id="btnManage">
-        <svg data-page-node-id="5uPsooOTp2AYTYZqMjz9Hd" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
-            <line data-page-node-id="DE6uWxeBbfFLVbWo8y8WCj" x1="8" x2="21" y1="6" y2="6"></line>
-            <line data-page-node-id="yahmICa4ViGv4DqCBFLIW1" x1="8" x2="21" y1="12" y2="12"></line>
-            <line data-page-node-id="SswW4EZaxXquRwbG29ud9b" x1="8" x2="21" y1="18" y2="18"></line>
-            <line data-page-node-id="9SsZawny01Cfe8W4x0skN2" x1="3" x2="3.01" y1="6" y2="6"></line>
-            <line data-page-node-id="2OY2fbDbLB0G3E9y4Rjia0" x1="3" x2="3.01" y1="12" y2="12"></line>
-            <line data-page-node-id="uus0LttF3JsS9KYLwpwUA8" x1="3" x2="3.01" y1="18" y2="18"></line>
-        </svg>
-        <span data-page-node-id="y3FqAQzs5yawFXh5EQQWOa" class="nav-label"><!--pnid:IWA8vSVKwrerRWe0vaeSSl-->管理</span>
-    </button>
-    <button data-page-node-id="3N0c6fYCVyNsmFbI7wUnIN" class id="btnFav">
-        <svg data-page-node-id="SVPVGSjTsfLevtdwvKoP7F" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
-            <path data-page-node-id="Pdc4GkVB5TpsgszCpfL4XM" d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
-        </svg>
-        <span data-page-node-id="WzvRNthou8RKxzmSVy4FYF" class="nav-label"><!--pnid:PvVhi9qNvQwn9QImEhDJtB-->收藏</span>
-    </button>
-</div>
-
-<!--pnid:s7SkCWovU9VmAPgmLo1HSn--><!-- 收藏九宫格点击后的全屏播放层 -->
-<div data-page-node-id="K9HFuwJTMBjNEsBFi9SjSJ" id="favPlayerLayer">
-    <button data-page-node-id="5GnCaknOcxKvtXIWnd0vQc" id="favPlayerClose"><!--pnid:IXx7sVbZ4XBiz1DGeFSBqY-->✕</button>
-    <div data-page-node-id="KJPjgbfbyLW8AxWHWACPL7" id="favPlayerContent"></div>
-</div>
-
-<div data-page-node-id="dcgSOsJmF1rkYDEkWH5Odi" class="modal-mask" id="editModal">
-    <div data-page-node-id="kdYgKwl1mGDzKHmw1RNASX" class="modal-box">
-        <h3 data-page-node-id="P2gw7tsTm4jlvawxPQUB1c"><!--pnid:9cYuMJmtNVigFHTMNMEmzf-->编辑订阅源</h3>
-        <input data-page-node-id="RiHl3TajqsG3aAai2DreC3" id="editIndex" type="hidden">
-        <input data-page-node-id="rlstzPOBeNyHnIGX7ajoqX" id="editName" placeholder="自定义订阅名称">
-        <input data-page-node-id="9NEvBXjvmsf8puw8t39IWe" id="editUrl" placeholder="RSS订阅链接">
-        <div data-page-node-id="b4enC2z47pJMAR3LjljmcY" class="modal-btn-bar">
-            <button data-page-node-id="kGXLB19mL6SqJ2nyRmMTo1" id="cancelEdit"><!--pnid:6SJ5rfvbWRuLvVZZBf63HT-->取消</button>
-            <button data-page-node-id="VdFGMwcR6bfbCEBO0R51Tk" id="saveEdit"><!--pnid:n24fo6QjwUcrEKHIEWzHWF-->保存修改</button>
+    <div data-page-node-id="RfFqsEYJ2vWpP7zzzjB9Gc" class="page-fav" id="pageFav" style="display:none"><div data-page-node-id="B1TIZ43cMvjf7h7kR8vT2w" class="page-title"><!--pnid:K1bzokgCMLLEsDOr4ljfpk-->我的收藏</div><div data-page-node-id="ZMEwx5PFofG8rEfjlkUCU8" id="favPanel"></div></div>
+    <div data-page-node-id="wyVWjtzoqTbXQWgX6nNqXe" class="page-search" id="pageSearch" style="display:none">
+        <div data-page-node-id="hfG9sywgVfN3RNwRYPokAW" class="page-title"><!--pnid:SQsQwmXGZRgqVjGIxSVWmZ-->内容搜索</div>
+        <div data-page-node-id="edPUYEaufQFssNMxIlwu4v" style="padding:12px">
+            <input data-page-node-id="l2ODTEJPkgdlnEDShVka3O" id="searchInput" placeholder="输入关键词精确匹配标题" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ddd; font-size:16px">
+            <div data-page-node-id="nVnoFgLjvH17hHhf8OJ8Wo" id="searchResultBox"></div>
         </div>
     </div>
 </div>
 
-<!--pnid:RWLvTOFWvKY6wN7h2chjTb--><!-- 长按订阅源弹出的操作面板（标记已读 / 编辑 / 删除） -->
-<!--pnid:Hd5j11eOsSKHs0OzLNMk5C--><!-- 长按订阅源的小气泡操作菜单：absolute 定位由 JS 计算到条目附近，非全屏遮罩 -->
-<div data-page-node-id="wh3DAApfvFbHO1oC4ribD9" id="feedPopover">
-    <div data-page-node-id="kxLBhDAlQQKJq3tqcL8hh5" id="feedPopoverTitle"><!--pnid:cMIFn3FDFsiFRd2K4fotNh-->订阅操作</div>
-    <button data-page-node-id="H7HNen5LpfPUhyRwMZlkV3" id="feedActionRead"><!--pnid:0ONRK6TqhAm79RKsyBuol4-->✓ 标记已读</button>
-    <button data-page-node-id="9yhblTREtHUHxKtyIVJU4a" id="feedActionEdit"><!--pnid:DFgDT8Bkd982Mn2Lw7A6Wv-->✎ 编辑</button>
-    <button data-page-node-id="V9Cddj77fxaSyqcepsRBDF" class="fa-danger" id="feedActionDel"><!--pnid:mFj7J6wjMBsTYLg5Kk6MFl-->🗑 删除</button>
+<div data-page-node-id="XBxpPL3sKSREyZ8bwB8LTJ" class="bottom-nav-bar">
+    <button data-page-node-id="njuVCLGnCGrakFPwWcCb27" class="active" id="btnHome">
+        <svg data-page-node-id="VJ4rNjafl6Yma5MTic6dAa" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
+            <path data-page-node-id="DfZ8qN0v8dzbMVGiUcqslA" d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+            <polyline data-page-node-id="fG9bnh11f9JRDptywaVlAy" points="9 22 9 12 15 12 15 22"></polyline>
+        </svg>
+        <span data-page-node-id="YhNSq2qgRYlif6OBtpytek" class="nav-label"><!--pnid:iwa371zyxOMsGmeg0BrNZ8-->主页</span>
+    </button>
+    <button data-page-node-id="wHgLOaPY4dze6HOPOrVuno" class id="btnSearch">
+        <svg data-page-node-id="QbD6AeXHqj1GWilomP2uOV" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
+            <circle data-page-node-id="8dSw9cUBEA0hQqTidVzhJq" cx="11" cy="11" r="8"></circle>
+            <path data-page-node-id="Ok78ml88mP89PaMeWYEbcm" d="m21 21-4.35-4.35"></path>
+        </svg>
+        <span data-page-node-id="GYezZ4Oq9DSO2TjvltU2iW" class="nav-label"><!--pnid:BGxws69yYgQuSGM6azKeYF-->搜索</span>
+    </button>
+    <button data-page-node-id="6SrTUGJGFnflsJI6y3jKkJ" class id="btnAdd">
+        <svg data-page-node-id="QGmyDUzipaXDPIyPLwARoO" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
+            <path data-page-node-id="Stf0sGQDnb9g3lj1YqBSzx" d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+            <path data-page-node-id="br1ZGQ1cRDyNmBiuxMaSCR" d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"></path>
+        </svg>
+        <span data-page-node-id="soOUktu9ljJ0zpJUQU2j7C" class="nav-label"><!--pnid:CwWr3d9CaQbeHTeDOFdF64-->添加</span>
+    </button>
+    <button data-page-node-id="zLBQMN7538QXRpwFyKjrSs" class id="btnManage">
+        <svg data-page-node-id="bfmnLIhihMf3vx8U9T5ygW" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
+            <line data-page-node-id="UsBMju1AtWXo4VA3PDuD0o" x1="8" x2="21" y1="6" y2="6"></line>
+            <line data-page-node-id="GKaTCOdodIlRlQ7WyASEIQ" x1="8" x2="21" y1="12" y2="12"></line>
+            <line data-page-node-id="E1wMRp0lKGVQKAU2srUWee" x1="8" x2="21" y1="18" y2="18"></line>
+            <line data-page-node-id="xObqnL2d1GZnDwaM3KQZb6" x1="3" x2="3.01" y1="6" y2="6"></line>
+            <line data-page-node-id="atGeFlsUqUxFYv9OX5Ju7m" x1="3" x2="3.01" y1="12" y2="12"></line>
+            <line data-page-node-id="ybfDsgfQPeZAHIZK1bQoOe" x1="3" x2="3.01" y1="18" y2="18"></line>
+        </svg>
+        <span data-page-node-id="a3z9Ztm9CplxrgJ8mXoLkx" class="nav-label"><!--pnid:3Bgf8il5BU66QYJYQDHRYN-->管理</span>
+    </button>
+    <button data-page-node-id="XL7ppFWz5uxs6RuEJU0vNc" class id="btnFav">
+        <svg data-page-node-id="797k2xStw1wAyI8mmJ6Awf" fill="none" height="24" stroke="#111111" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg">
+            <path data-page-node-id="KHRul1iMkR7jRfXI1klY5H" d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span data-page-node-id="edmQvNKkXJ2Yyn6euNlCed" class="nav-label"><!--pnid:cArzqh7U0DKI6ppSw3ExQR-->收藏</span>
+    </button>
 </div>
 
-<div data-page-node-id="5j7X8DY9gbwPesKJl1hxkr" class="modal-mask" id="clearModal">
-    <div data-page-node-id="7UXQb52xy12dyeDI5TGvDn" class="modal-box">
-        <h3 data-page-node-id="bMrMF6K4tJfdvpSgshUfsZ"><!--pnid:Ruaj0dWpygFfNzlZVUtMlJ-->一键清空</h3>
-        <div data-page-node-id="PeV6DCp4k0DLEd6L8rtep1" class="clear-options">
-            <label data-page-node-id="fBpFLRElrbesKa7FBN3Eka"><input data-page-node-id="aD2ngT0Apc8iWi6W2Rxqfb" checked id="clearFeeds" type="checkbox"><!--pnid:3rhDqtVyNYnFwN5Tqjc61P--> 清除所有订阅源</label>
-            <label data-page-node-id="pInh08MwlX3IjDN3dcsVbh"><input data-page-node-id="VKwVkbtn2RrA19Xtt5bRTl" checked id="clearArticles" type="checkbox"><!--pnid:1IWi2xnGeKe2Ncm8Uimvoa--> 清除主页所有内容</label>
-            <label data-page-node-id="ZhFYjjuSFdcjCfHZ6JoTV8"><input data-page-node-id="WzX1uKyGIQiDBQBgSxdunN" checked id="clearFav" type="checkbox"><!--pnid:tpRVmsbNVLYtkYsYpd9CEn--> 清除收藏所有内容</label>
-            <label data-page-node-id="iYA3UoWIK0PpOKUcs5hAyT"><input data-page-node-id="DALnjQGgsv9d7MWIkIxPHA" checked id="clearKeywords" type="checkbox"><!--pnid:YWONoD7n0dV1nZCT7CU02O--> 清除关键字屏蔽记录</label>
-        </div>
-        <div data-page-node-id="2MubY4dbn3KUMHi4dbOoq6" class="modal-btn-bar">
-            <button data-page-node-id="bPVYBUq1S8aqWAqXVciPWY" id="cancelClear"><!--pnid:xIM2Y8H3aDaSqpay3ndcUD-->取消</button>
-            <button data-page-node-id="3ICTA1HKyu77PVmBlvk4Hm" id="confirmClear"><!--pnid:eRMavXWrWoMvCHEw5SFK2e-->确认清除</button>
+<!--pnid:GcyTIfhl61eDU0dnO5MMct--><!-- 收藏九宫格点击后的全屏播放层 -->
+<div data-page-node-id="gUrs7j479bIOTr4gkA1T9x" id="favPlayerLayer">
+    <button data-page-node-id="5pw0febGVJZGd9B0QC1L2y" id="favPlayerClose"><!--pnid:r5dwaFiqzUPT2XWZVeWQ24-->✕</button>
+    <div data-page-node-id="55jDDDf0asicZ8uLiQJphF" id="favPlayerContent"></div>
+</div>
+
+<div data-page-node-id="Us4iPkZHIMTotKRc9kKnU6" class="modal-mask" id="editModal">
+    <div data-page-node-id="5MXJ7DElifYnlJVrAWzcg4" class="modal-box">
+        <h3 data-page-node-id="bE5VPHTDhNClYNI1lGmZ9J"><!--pnid:lALIfTz2sTqsniqMSsyPcg-->编辑订阅源</h3>
+        <input data-page-node-id="APMfboVxg6IhhBOHdQOd8m" id="editIndex" type="hidden">
+        <input data-page-node-id="Bl4w10J19WzkbSwGnQapwl" id="editName" placeholder="自定义订阅名称">
+        <input data-page-node-id="eVPvSQZ3Bz2hkAS6sEe9Ac" id="editUrl" placeholder="RSS订阅链接">
+        <div data-page-node-id="1mcNdJXO7xOiwn3vZ9VpJ3" class="modal-btn-bar">
+            <button data-page-node-id="Hfib9AFYaRmLxbYQ4mkrFv" id="cancelEdit"><!--pnid:yhbMlompTOYEHhtP6wtMmw-->取消</button>
+            <button data-page-node-id="k1mOWgSDgeU7wChIXkGR1I" id="saveEdit"><!--pnid:fSNgXxgP31wrm9awQW5on7-->保存修改</button>
         </div>
     </div>
 </div>
 
-<div data-page-node-id="mgYuxuVrV1RNlzZ7ujRDIU" class="modal-mask" id="exportModal">
-    <div data-page-node-id="xPRfvNStm8IwivqgcljQn8" class="modal-box">
-        <h3 data-page-node-id="AOVUgrNnoRVN33qsn7qNZM"><!--pnid:BjedAdHkYWhBydcI6Je0ya-->导出数据</h3>
-        <div data-page-node-id="F28g2TrcPw7rhaLBidu2k1" class="clear-options">
-            <label data-page-node-id="XrUuYLpdsUAK4ohbvi4n4w"><input data-page-node-id="y005W6t61CV3x5OAUCKV9X" checked id="exportFeeds" type="checkbox"><!--pnid:BbseRcpRwwdDUqaCF6q1eZ--> 所有订阅源列表</label>
-            <label data-page-node-id="hVmXbAnhvkBe9H4yQUKyey"><input data-page-node-id="vYv4YMwYBiOrIWOGIWDG52" checked id="exportFav" type="checkbox"><!--pnid:Q60k4algnXZOsrby7xvSPG--> 收藏记录数据</label>
-            <label data-page-node-id="sOkBoPFcK2oyg5Wd0XPcpD"><input data-page-node-id="YiwEdhHih7mLcVTbMXl5eZ" checked id="exportKeywords" type="checkbox"><!--pnid:cA62jDAsfsxRsGUPirrNuv--> 关键字屏蔽</label>
+<!--pnid:FK0OvqClOEXusfCuKybcos--><!-- 长按订阅源弹出的操作面板（标记已读 / 编辑 / 删除） -->
+<!--pnid:893sfiaQmojPh0nSEFUoe2--><!-- 长按订阅源的小气泡操作菜单：absolute 定位由 JS 计算到条目附近，非全屏遮罩 -->
+<div data-page-node-id="0TggDWYmXUOB4DWzz58qwk" id="feedPopover">
+    <div data-page-node-id="j5d7hi6wsCGSBS3bDSBo9M" id="feedPopoverTitle"><!--pnid:qV6JDw1Vx5kCYCehQVJBwr-->订阅操作</div>
+    <button data-page-node-id="2PW55RNxGvkPEdbwmXVCkG" id="feedActionRead"><!--pnid:Xi4ZZXiQ1fn5xF8YbFbl9v-->✓ 标记已读</button>
+    <button data-page-node-id="68KhVqsb4OR3kPUnefSIcP" id="feedActionEdit"><!--pnid:FeMujazMBmcrG7XHbOChEx-->✎ 编辑</button>
+    <button data-page-node-id="QcMGw5bXLbr1fMQRmFAILp" class="fa-danger" id="feedActionDel"><!--pnid:NoQwifwdHs8bqUXSeJ22t1-->🗑 删除</button>
+</div>
+
+<div data-page-node-id="a7T5myXlqiKIly0PczUgYf" class="modal-mask" id="clearModal">
+    <div data-page-node-id="S5KbA4qs2dweYjDdp8NiYr" class="modal-box">
+        <h3 data-page-node-id="2K7gxobsXoZSMl2JMeiF39"><!--pnid:51AQHdTLueHvj5gCV0YdF5-->一键清空</h3>
+        <div data-page-node-id="tqFuMqX692c2hpBNO1eZqL" class="clear-options">
+            <label data-page-node-id="Q9o2PuZUdU468hdZVocgaj"><input data-page-node-id="t33y3Ty3GJBmnCqsqwT2yU" checked id="clearFeeds" type="checkbox"><!--pnid:PAHRNLyPg4n06ovR48DzHV--> 清除所有订阅源</label>
+            <label data-page-node-id="8WOp9xbJ0tQrZgP8fV8TNH"><input data-page-node-id="EjbKYHevVkv1JnYLLpOP8V" checked id="clearArticles" type="checkbox"><!--pnid:hQkfplAxp1v5RQiWOrarUu--> 清除主页所有内容</label>
+            <label data-page-node-id="38rlhDcWTG4G4gBe2UGjXE"><input data-page-node-id="gFFUWTV27kux7tC2Co4P57" checked id="clearFav" type="checkbox"><!--pnid:G59zlg7QUaZiTCaWmvpNC7--> 清除收藏所有内容</label>
+            <label data-page-node-id="4kZoFo7As6rGz2fCsJEsdl"><input data-page-node-id="2VmTv4CxJVh7UyTI19NtS6" checked id="clearKeywords" type="checkbox"><!--pnid:IbJepjQDnwxgimTn9UjtmA--> 清除关键字屏蔽记录</label>
         </div>
-        <div data-page-node-id="e3SukQWNyu7bQivWC1Vjk8" class="modal-btn-bar">
-            <button data-page-node-id="jUorLJlqQOxmRY8Du1tiCw" id="cancelExport"><!--pnid:46h5Uf4nzz06c8hggOPwzR-->取消</button>
-            <button data-page-node-id="mrkt1EKslN8o1lRnAWfug7" id="confirmExport"><!--pnid:gWZ0WKDNX0EFJWNS42lPeT-->确认导出</button>
+        <div data-page-node-id="t6g3CR8zafnyjKz7z5lTBX" class="modal-btn-bar">
+            <button data-page-node-id="zKeGSoD9vbq2cEB8bvSlO3" id="cancelClear"><!--pnid:5lxLFWVduaH94GqtSBkT6y-->取消</button>
+            <button data-page-node-id="Ufb22fXo4H4n1eMtqj6KVF" id="confirmClear"><!--pnid:2cxbV85mOk3DLFS6oltFED-->确认清除</button>
         </div>
     </div>
 </div>
 
-<div data-page-node-id="7GIKw6JKYEph0Rkx8tGg4d" class="img-preview-mask" id="imgPreviewMask">
-    <button data-page-node-id="zM8wSADhePAyb4L7B59AKe" class="preview-close" id="previewClose"><!--pnid:hWSkdeqItf71oSKCQcRcU7-->×</button>
-    <div data-page-node-id="oQCyV7ehQHF3hKy1OoXwy3" class="preview-wrap" id="previewWrap"></div>
-    <div data-page-node-id="0LkoiUDuWHhqzu47ofuXvI" class="preview-tip" id="previewTip"></div>
+<div data-page-node-id="B82KVqVM3rstSh4P0SIMw6" class="modal-mask" id="exportModal">
+    <div data-page-node-id="TgQJSGteAjyK8w9eYpQ7KL" class="modal-box">
+        <h3 data-page-node-id="M2m39hliCDj4RA03vvRS9I"><!--pnid:btS8Ls48do30K62jJZp5E3-->导出数据</h3>
+        <div data-page-node-id="l2Dd1SHYZo9DocPlA7CWMH" class="clear-options">
+            <label data-page-node-id="oyGTkapa7U5gpWsLMSenev"><input data-page-node-id="bo5GiphRfGcTzFUc4TG6z0" checked id="exportFeeds" type="checkbox"><!--pnid:u8dWdkoiW5MPHjXqggakdx--> 所有订阅源列表</label>
+            <label data-page-node-id="puEI6ifajXoIhxzgmRNYLE"><input data-page-node-id="JjG0wkQBWHODUzNUfx1x5Z" checked id="exportFav" type="checkbox"><!--pnid:F95B2KjaaPhRXRF0t9Odju--> 收藏记录数据</label>
+            <label data-page-node-id="W65SaW62XVCnFTOE6Ju6Y5"><input data-page-node-id="xWCNcy1biTWJNsYRibY7o8" checked id="exportKeywords" type="checkbox"><!--pnid:KECOVcfBtIovsVxQErCv0q--> 关键字屏蔽</label>
+        </div>
+        <div data-page-node-id="h8HBerk4yIMzwdVgy92bzJ" class="modal-btn-bar">
+            <button data-page-node-id="ohFgFpdA3VYoLTtY63WvTq" id="cancelExport"><!--pnid:xGVzEeaZq8SXNvaMOfriwd-->取消</button>
+            <button data-page-node-id="S4yqyGiWqa5QEzghxshPd0" id="confirmExport"><!--pnid:rGK1v0sehJUQe3LbKh7FiF-->确认导出</button>
+        </div>
+    </div>
 </div>
-<div data-page-node-id="vVXIvcwrMnvdBXodWXziWP" class="tip-toast" id="slideTip"></div>
 
-<!--pnid:qOqG40ouC9uZbrTRFdmBoj--><!-- ?v= 版本参数：强制手机浏览器在每次发版后拉取最新 JS，防止新旧文件混用导致脚本崩溃（2026-11-19） -->
-<script data-page-node-id="7wnG1HBfQgbk6kNE9LOq2Y" src="js/core.js?v=594"></script>
-<script data-page-node-id="2kDEFKgHhJasdWZy7vE6hY" src="js/media.js?v=594"></script>
-<script data-page-node-id="oJS52p8AfXkgFeI7KE9tej" src="js/feed.js?v=594"></script>
-<script data-page-node-id="MfN4GBbTqnPUp5sDRPq0Vq" src="js/app.js?v=594"></script>
+<div data-page-node-id="biSxI2Md8zvvSsuNxqTVmq" class="img-preview-mask" id="imgPreviewMask">
+    <button data-page-node-id="hs3ZPeNN2fBA5ndec4cob3" class="preview-close" id="previewClose"><!--pnid:9RVUIvU7F9oO0ItSuThUiL-->×</button>
+    <div data-page-node-id="O4MX77YAwbig9lDPvKwt7N" class="preview-wrap" id="previewWrap"></div>
+    <div data-page-node-id="Qw6aUfBY8vnsxos99jRC0V" class="preview-tip" id="previewTip"></div>
+</div>
+<div data-page-node-id="D6GFbLwRJQ2DURjgoQyYPX" class="tip-toast" id="slideTip"></div>
+
+<!--pnid:rD5qoJqYwbUG3iIDZqAXQD--><!-- ?v= 版本参数：强制手机浏览器在每次发版后拉取最新 JS，防止新旧文件混用导致脚本崩溃（2026-11-19） -->
+<script data-page-node-id="N6ANOGeaRpUJFPnH661G1K" src="js/core.js?v=596"></script>
+<script data-page-node-id="COvzpuuUn2tPHFwkeNDf8B" src="js/media.js?v=596"></script>
+<script data-page-node-id="fR2Dz0wvNPVtlwLEH1aAQ1" src="js/feed.js?v=596"></script>
+<script data-page-node-id="qpAArEKqWFOXCduxBx3Nlu" src="js/app.js?v=596"></script>
 
 </body></html>
