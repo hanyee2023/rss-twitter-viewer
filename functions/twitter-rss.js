@@ -1189,22 +1189,26 @@ export async function onRequest({ request, env }) {
 
   // ─── 线上探针（临时诊断，可删）──────────────────────────────────
   // 用法：/twitter-rss?probe=1&user=用户名
-  // 从 Cloudflare Worker 出口实际抓取多个候选 URL，如实报告能否抓到内容/验证墙/视频直链。
-  // 完全独立于主链：不读不写 KV、不影响正常订阅。只诊断 xitter.cf 与几个 RSS 候选。
+  // 从 Cloudflare Worker 出口并发抓取多个候选实例，如实报告：能否抓到、验证墙、
+  // 是否有时线（能搜到用户）、带不带视频直链。完全独立于主链：不读不写 KV、不影响订阅。
   if (url.searchParams.get('probe') === '1') {
     const u = (url.searchParams.get('user') || 'Veritasium').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'Veritasium';
-    const targets = [
-      { name: 'xitter.cf 主页HTML', url: `https://xitter.cf/${u}` },
-      { name: 'xitter.cf RSS',      url: `https://xitter.cf/${u}/rss` },
-      { name: 'xcopy.uk 主页HTML',  url: `https://xcopy.uk/${u}` },
-      { name: 'xcopy.uk RSS',       url: `https://xcopy.uk/${u}/rss` },
-      { name: 'netbub RSS',         url: `https://nitter.netbub.com/${u}/rss` },
-      { name: 'privacy2026 RSS',    url: `https://shitter.privacy2026.st/${u}/rss` },
+    // 每个实例都测 HTML 主页 + RSS 两个端点
+    const hosts = [
+      'xitter.cf', 'xcopy.uk', 'nitter.cf', 'nitter.gq', 'xitter.gq',
+      'teapaw.org', 'teapawt.net', 'teapawt.org',
+      'nitter.netbub.com', 'shitter.privacy2026.st',
     ];
+    const targets = [];
+    for (const h of hosts) {
+      targets.push({ name: h + ' HTML', url: `https://${h}/${u}` });
+      targets.push({ name: h + ' RSS',  url: `https://${h}/${u}/rss` });
+    }
     const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-    const results = [];
-    for (const t of targets) {
-      const row = { name: t.name, url: t.url, http: 0, size: 0, wall: false, isRss: false, items: 0, mp4: 0, m3u8: 0, altVideo: 0, latest: '', note: '' };
+
+    // 并发探测，避免 20 个目标串行超时
+    const results = await Promise.all(targets.map(async (t) => {
+      const row = { name: t.name, http: 0, size: 0, wall: false, isRss: false, items: 0, mp4: 0, m3u8: 0, altVideo: 0, timeline: 0, latest: '', note: '' };
       try {
         const res = await fetch(t.url, {
           headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9', 'Accept': 'text/html,application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8' },
@@ -1220,6 +1224,8 @@ export async function onRequest({ request, env }) {
         row.mp4 = (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length;
         row.m3u8 = (body.match(/\.m3u8/g) || []).length;
         row.altVideo = (body.match(/alt="Video"/g) || []).length;
+        // 时间线/推文结构命中：判断 HTML 是否真的搜到了用户
+        row.timeline = (body.match(/timeline-item|tweet-content|tweet-header|class="tweet"|class="tweet /g) || []).length;
         // 最新条目距今
         const ds = body.match(/<pubDate>([^<]*)<\/pubDate>/g) || [];
         if (ds.length) {
@@ -1229,26 +1235,31 @@ export async function onRequest({ request, env }) {
             row.latest = h < 720 ? h + 'h' : Math.round(h / 24) + 'd';
           }
         }
+        // 结论：区分 RSS/HTML，如实反映视频能力
         if (row.wall) row.note = '验证墙/人机验证';
-        else if (row.http === 200 && row.isRss && row.mp4 > 0) row.note = '可用·带视频直链';
-        else if (row.http === 200 && row.isRss) row.note = 'RSS可用·无视频直链';
-        else if (row.http === 200) row.note = 'HTML可达·无视频标记';
-        else row.note = '不可达/被拒';
+        else if (row.http !== 200) row.note = '不可达/被拒';
+        else if (row.isRss && row.mp4 > 0) row.note = '★RSS可用·带视频直链';
+        else if (row.isRss && row.items > 0) row.note = 'RSS可用·无视频直链';
+        else if (row.timeline > 0 && row.mp4 > 0) row.note = '★HTML可用·有用户·带视频';
+        else if (row.timeline > 0) row.note = 'HTML有用户·无视频标记';
+        else if (row.mp4 > 0) row.note = 'HTML带视频·无时间线';
+        else row.note = '可达·无有效内容';
       } catch (e) {
         row.note = '抓取失败: ' + (e && e.message ? e.message : String(e));
       }
-      results.push(row);
-    }
+      return row;
+    }));
+
     // 生成纯文本报告，浏览器直接可读
     const lines = [
       `线上探针报告（Worker出口）用户=@${u} 时间=${new Date().toISOString()}`,
       '',
-      '名称'.padEnd(20) + 'HTTP'.padEnd(7) + '大小'.padEnd(9) + '墙'.padEnd(4) + 'RSS'.padEnd(5) + '条目'.padEnd(6) + 'mp4'.padEnd(5) + '封面'.padEnd(6) + '最新'.padEnd(6) + '结论',
-      '-'.repeat(110),
+      '名称'.padEnd(26) + 'HTTP'.padEnd(7) + '大小'.padEnd(9) + '墙'.padEnd(4) + 'RSS'.padEnd(5) + '条目'.padEnd(6) + 'mp4'.padEnd(5) + '封面'.padEnd(6) + '时线'.padEnd(6) + '最新'.padEnd(6) + '结论',
+      '-'.repeat(120),
     ];
     for (const r of results) {
       lines.push(
-        r.name.padEnd(20) +
+        r.name.padEnd(26) +
         String(r.http).padEnd(7) +
         String(r.size).padEnd(9) +
         (r.wall ? '是' : '否').padEnd(4) +
@@ -1256,16 +1267,75 @@ export async function onRequest({ request, env }) {
         String(r.items).padEnd(6) +
         String(r.mp4).padEnd(5) +
         String(r.altVideo).padEnd(6) +
+        String(r.timeline).padEnd(6) +
         r.latest.padEnd(6) +
         r.note
       );
     }
-    lines.push('', '说明：墙=是否验证墙；mp4=video.twimg.com 视频直链数；封面=alt="Video"纯封面数；最新=最新条目距今');
+    lines.push('', '说明：墙=验证墙；mp4=视频直链数；封面=alt="Video"纯封面；时线=推文结构命中(能搜到用户)；最新=最新条目距今；★=可直接用于视频');
     return new Response(lines.join('\n'), {
       status: 200,
       headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
     });
   }
+  // ─── 线上探针2：结构采样（临时，可删）─────────────────────────
+  // 用法：/twitter-rss?probe=2&user=用户名
+  // 抓 xitter.cf HTML，dump 视频标签原始结构 / 时间线类名 / 图片URL样本，
+  // 用于判断现有 Nitter HTML 解析器能否直接兼容（不改主链、不读写 KV）。
+  if (url.searchParams.get('probe') === '2') {
+    const u = (url.searchParams.get('user') || 'Veritasium').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'Veritasium';
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    const out = [`结构采样 @${u} 时间=${new Date().toISOString()}`, ''];
+    try {
+      const res = await fetch(`https://xitter.cf/${u}`, {
+        headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9' },
+        signal: AbortSignal.timeout(15000), redirect: 'follow',
+      });
+      const body = await res.text();
+      out.push(`xitter.cf HTML: HTTP ${res.status}, 大小 ${body.length}`);
+      out.push(`验证墙: ${/just a moment|quick check|challenge-platform|verify you are human/i.test(body) ? '是' : '否'}`);
+      out.push('');
+      // 时间线类名统计
+      const cls = {};
+      for (const k of ['timeline-item','tweet-content','tweet-header','class="tweet"','attachment','tweet-body']) {
+        cls[k] = (body.match(new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'g')) || []).length;
+      }
+      out.push('=== 时间线类名命中 ===');
+      for (const k in cls) out.push(`  ${k}: ${cls[k]}`);
+      out.push('');
+      // video 标签样本（原始片段）
+      const vids = body.match(/<video[\s\S]{0,400}?<\/video>/g) || [];
+      out.push(`=== <video> 标签数: ${vids.length}（前2个原始片段）===`);
+      vids.slice(0,2).forEach((v,i)=>out.push(`  [${i+1}] ${v.slice(0,380).replace(/\n/g,' ')}`));
+      out.push('');
+      // data-url 样本
+      const dus = body.match(/data-url="[^"]{5,180}"/g) || [];
+      out.push(`=== data-url 数: ${dus.length}（前3个）===`);
+      dus.slice(0,3).forEach((d,i)=>out.push(`  [${i+1}] ${d}`));
+      out.push('');
+      // source src 样本
+      const srcs = body.match(/<source[^>]{0,200}>/g) || [];
+      out.push(`=== <source> 数: ${srcs.length}（前3个）===`);
+      srcs.slice(0,3).forEach((d,i)=>out.push(`  [${i+1}] ${d}`));
+      out.push('');
+      // 图片 URL 样本（判断是否代理路径）
+      const imgs = body.match(/(?:src|data-url)="[^"]*pbs\.twimg\.com[^"]{0,120}"/g) || [];
+      out.push(`=== pbs.twimg 图片样本: ${imgs.length}（前2个）===`);
+      imgs.slice(0,2).forEach((d,i)=>out.push(`  [${i+1}] ${d}`));
+      // 一条完整 attachment 块
+      const att = body.match(/<div class="attachment[\s\S]{0,700}?<\/div>/g) || [];
+      out.push('');
+      out.push(`=== attachment 块: ${att.length}（前1个原始片段）===`);
+      if (att.length) out.push('  ' + att[0].slice(0,650).replace(/\n/g,' '));
+    } catch (e) {
+      out.push('抓取失败: ' + (e && e.message ? e.message : String(e)));
+    }
+    return new Response(out.join('\n'), {
+      status: 200, headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    });
+  }
+  // ─── 线上探针2结束 ────────────────────────────────────────────
+
   // ─── 线上探针结束 ──────────────────────────────────────────────
 
   const username = (url.searchParams.get('user') || '')
