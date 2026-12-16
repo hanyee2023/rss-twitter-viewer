@@ -180,15 +180,9 @@ function openFavPlayer(item){
         const proxyVideoAttr = preferProxy ? 'data-proxy-video="1"' : "";
         const fbs = preferProxy ? getMediaProxyCandidates(item.videoUrl, true).slice(1).map(u => isTwRss ? u + "&src=twrss" : u) : [];
         const fbAttr = fbs.length ? `data-proxy-fallbacks="${escapeAttr(JSON.stringify(fbs))}"` : "";
-        const coverDirect = posterImg ? cleanMediaUrl(posterImg) : "";
-        const coverSrc = posterImg ? getProxyUrl(posterImg, true, "large") : "";
-        const coverForceProxy = coverDirect ? (MEDIA_PROXY_ENDPOINTS[0] + "?url=" + encodeURIComponent(coverDirect) + "&raw=1&twname=large") : "";
-        const coverFallbacks = [...new Set([coverDirect, coverForceProxy])].filter(u => u && u !== coverSrc);
-        const coverFallbackAttr = coverFallbacks.length ? `data-cover-fallbacks='${escapeAttr(JSON.stringify(coverFallbacks))}'` : "";
-        const coverLayerHtml = coverSrc ? `<img class="video-cover-layer" referrerpolicy="no-referrer" decoding="async" ${coverFallbackAttr} src="${escapeAttr(coverSrc)}" alt="">` : "";
         inner = `<div class="video-single-wrap" style="width:100%;background:#000;">
             <video class="media-video" data-m3u8="1" ${proxyVideoAttr}${twRssAttr} preload="none" playsinline ${posterAttr} ${posterDirectAttr} ${fbAttr} data-src="${escapeAttr(firstSrc)}" data-alt-src="">
-</video>${mediaControlsHtml()}${coverLayerHtml}</div>`;
+</video>${mediaControlsHtml()}</div>`;
     }else if(item.videoUrl){
         const imgs = [...new Set((item.media && item.media.imgs) || [])];
         const posterImg = item.videoPoster || imgs[0] || "";

@@ -260,10 +260,9 @@ async function checkAndPromptUpdate(isManual = false){
     }
 }
 
-// 打开即刷新：App 启动时先秒开渲染本地缓存，再后台【绕过 5 分钟/夜间节流】强制拉取一次。
-// 拉到新内容后直接并入并刷新主页，不再弹「点击查看更新」浮条等用户手动确认——
-// 解决「官方有更新、阅读器几天不动」：旧版打开时只做节流的 checkAndPromptUpdate，
-// 且即便拉到新数据也要用户点浮条才切换，很多人不点就一直停留在旧内容。
+// 打开即检查更新：App 启动时先秒开渲染本地缓存，再后台【绕过 5 分钟/夜间节流】拉取一次。
+// 拉到新内容后【不直接跳转/刷新】，而是弹「更新N条，点击查看」浮条——用户点击后才跳回主页并
+// 渲染最新内容，与手动检查保持一致的交互，避免打开 App 就突然跳走、打断正在读的内容。
 async function refreshOnAppOpen(){
     if(feedList.length === 0) return;
     // 若已有刷新在进行（如正好手动刷新），等待它完成即可，避免并发重复拉取
@@ -276,16 +275,19 @@ async function refreshOnAppOpen(){
     try{
         newAll = await refreshAllRSSWithLock();
     }catch(err){
-        console.warn("打开即刷新失败：", err);
+        console.warn("打开即检查更新失败：", err);
         return;
     }
     if(!newAll || !newAll.length) return;
-    const hasNew = newAll.some(item => item && !oldLinkSet.has(item.link));
-    // 无新增：不重渲染，避免每次打开都闪一下（KV 3 小时缓存内通常无变化）
-    if(!hasNew) return;
-    // 有新增且当前在主页：直接用最新数据重渲染，并推进「离开主页基线」避免重复提示。
-    // 若用户打开后已切到别的页面，不打断；数据已写入 localCacheArticles，切回主页即为最新。
-    if(currentPage === pageHome){
+    // 与 checkAndPromptUpdate 同口径：过滤纯文字推文 + 已读/会话已读，只统计真正可见的新增
+    const visibleNewList = filterPureTextTwitter(
+        newAll.filter(item => item && item.link && !oldLinkSet.has(item.link) && !sessionStartReadSet.has(item.link))
+    );
+    const newCount = visibleNewList.length;
+    // 无新增：不提示、不重渲染，避免每次打开都弹浮条（KV 3 小时缓存内通常无变化）
+    if(newCount <= 0) return;
+    // 有新增：弹提示，点击后才跳回主页渲染最新内容（不点击则主页保持原样继续阅读）
+    showUpdateFloat(`更新${newCount}条内容，点击查看`, ()=>{
         filterSourceUrl = "";
         homeIsCached = false;
         homeArticleHtml = "";
@@ -293,9 +295,8 @@ async function refreshOnAppOpen(){
         allArticles = [...newAll];
         localCacheArticles = [...newAll];
         saveArticleCacheToStorage(newAll);
-        homeBaselineLinkSet = new Set(newAll.filter(i=>i && i.link).map(i=>i.link));
-        renderHomeFromCache();
-    }
+        showHomeFresh();
+    });
 }
 
 async function initLoadAllCache() {
@@ -312,7 +313,7 @@ async function initLoadAllCache() {
             console.warn("初始化加载失败",e);
         }
     }else{
-        // 打开即刷新：后台强制拉取并自动并入，不再依赖节流+手动点浮条
+        // 打开即检查：后台拉取（绕过节流），有更新弹提示、点击才跳转
         refreshOnAppOpen();
     }
 }
@@ -664,20 +665,9 @@ function buildCard(item, isFav = false){
     const videoFallbacksAttr = videoFallbacks.length > 0 ? `data-proxy-fallbacks="${escapeAttr(JSON.stringify(videoFallbacks))}"` : "";
     const twRssAttr = isTwRss ? ' data-twitter-rss="1"' : "";
 
-      // 起播封面层：用订阅自带 img 顶住 startPosition seek 期间的黑屏；
-      // 放在控制条之后（不破坏 .media-video + .custom-media-controls 相邻选择器），由 media.js 在首帧渲染后淡出。
-      // 封面 URL 与主 feed 图片完全同一套：主地址=代理/直连，失败后经 data-cover-fallbacks 逐个兜底
-      // （直连 ↔ 强制代理 forceProxy 双向），覆盖"图床域名不在白名单、直连被拦"的普通订阅场景——
-      // 这正是此前封面碎图标/黑屏的根因：旧版兜底只有 data-cover-direct，对非 twimg 图等于同一个直连地址。
-      const coverDirect = posterImg ? cleanMediaUrl(posterImg) : "";
-      const coverSrc = posterImg ? getProxyUrl(posterImg, isFav, "large") : "";
-      const coverForceProxy = coverDirect ? (MEDIA_PROXY_ENDPOINTS[0] + "?url=" + encodeURIComponent(coverDirect) + "&raw=1&twname=large") : "";
-      const coverFallbacks = [...new Set([coverDirect, coverForceProxy])].filter(u => u && u !== coverSrc);
-      const coverFallbackAttr = coverFallbacks.length ? `data-cover-fallbacks='${escapeAttr(JSON.stringify(coverFallbacks))}'` : "";
-      const coverLayerHtml = coverSrc ? `<img class="video-cover-layer" referrerpolicy="no-referrer" decoding="async" ${coverFallbackAttr} src="${escapeAttr(coverSrc)}" alt="">` : "";
       mediaHtml = `<div class="video-single-wrap">
           <video class="media-video" data-m3u8="1" ${proxyVideoAttr}${twRssAttr} preload="none" playsinline ${posterAttr} ${posterDirectAttr} ${posterFallbacksAttr} data-src="${escapeAttr(firstSrc)}" data-alt-src="${escapeAttr(altSrc)}" ${videoFallbacksAttr}>
-</video>${mediaControlsHtml()}${coverLayerHtml}</div>`;
+</video>${mediaControlsHtml()}</div>`;
 }else if(item.videoUrl){
     // MP4视频：单独class media-video-mp4，完全脱离HLS逻辑
     const imgs = [...new Set(item.media.imgs || [])];
