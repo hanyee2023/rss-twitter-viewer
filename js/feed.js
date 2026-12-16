@@ -260,6 +260,44 @@ async function checkAndPromptUpdate(isManual = false){
     }
 }
 
+// 打开即刷新：App 启动时先秒开渲染本地缓存，再后台【绕过 5 分钟/夜间节流】强制拉取一次。
+// 拉到新内容后直接并入并刷新主页，不再弹「点击查看更新」浮条等用户手动确认——
+// 解决「官方有更新、阅读器几天不动」：旧版打开时只做节流的 checkAndPromptUpdate，
+// 且即便拉到新数据也要用户点浮条才切换，很多人不点就一直停留在旧内容。
+async function refreshOnAppOpen(){
+    if(feedList.length === 0) return;
+    // 若已有刷新在进行（如正好手动刷新），等待它完成即可，避免并发重复拉取
+    if(rssRefreshPromise){
+        try{ await rssRefreshPromise; }catch(e){}
+        return;
+    }
+    const oldLinkSet = new Set(localCacheArticles.map(i=>i && i.link));
+    let newAll;
+    try{
+        newAll = await refreshAllRSSWithLock();
+    }catch(err){
+        console.warn("打开即刷新失败：", err);
+        return;
+    }
+    if(!newAll || !newAll.length) return;
+    const hasNew = newAll.some(item => item && !oldLinkSet.has(item.link));
+    // 无新增：不重渲染，避免每次打开都闪一下（KV 3 小时缓存内通常无变化）
+    if(!hasNew) return;
+    // 有新增且当前在主页：直接用最新数据重渲染，并推进「离开主页基线」避免重复提示。
+    // 若用户打开后已切到别的页面，不打断；数据已写入 localCacheArticles，切回主页即为最新。
+    if(currentPage === pageHome){
+        filterSourceUrl = "";
+        homeIsCached = false;
+        homeArticleHtml = "";
+        renderedArticleCount = 0;
+        allArticles = [...newAll];
+        localCacheArticles = [...newAll];
+        saveArticleCacheToStorage(newAll);
+        homeBaselineLinkSet = new Set(newAll.filter(i=>i && i.link).map(i=>i.link));
+        renderHomeFromCache();
+    }
+}
+
 async function initLoadAllCache() {
     const cacheCount = loadArticleCacheFromStorage();
     if(cacheCount > 0){
@@ -274,7 +312,8 @@ async function initLoadAllCache() {
             console.warn("初始化加载失败",e);
         }
     }else{
-        checkAndPromptUpdate(false);
+        // 打开即刷新：后台强制拉取并自动并入，不再依赖节流+手动点浮条
+        refreshOnAppOpen();
     }
 }
 

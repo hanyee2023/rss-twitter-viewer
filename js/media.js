@@ -73,6 +73,8 @@ function initVideoObserver(){
                 }
             }else{
                 _visibleVideos.delete(video);
+                // 划出视口：恢复封面层，避免返回时黑屏（封面节点已保留，可反复显示）
+                showVideoCover(video);
                 if(video.dataset.userAttempted !== "1"){
                     // 未主动播放的视频离屏：暂停 + 停缓冲 + 拆 src，省流量/降 CPU
                     video.pause();
@@ -873,8 +875,21 @@ function hideVideoCover(video){
     if(!cover || cover.dataset.coverHidden === "1") return;
     cover.dataset.coverHidden = "1";
     cover.classList.add("cover-hide");
-    // 淡出动画结束后移除节点，彻底不再遮挡/占内存
-    setTimeout(()=>{ if(cover.parentNode) cover.parentNode.removeChild(cover); }, 260);
+    // 关键修复：淡出后【保留节点】，仅用 opacity:0 隐藏，不再 removeChild。
+    // 原因：划走再返回时视频要重新加载/seek，若封面节点已被删除，就没有封面顶住黑屏，
+    // 用户会看到几秒黑屏。保留节点后，可在离屏/暂停时通过 showVideoCover 重新显示封面。
+}
+
+// 恢复封面：视频离屏、暂停或播放结束且非"正在播放"时调用，避免返回时黑屏。
+function showVideoCover(video){
+    const wrap = video.closest(".video-single-wrap");
+    if(!wrap) return;
+    const cover = wrap.querySelector(":scope > .video-cover-layer");
+    if(!cover || cover.dataset.coverHidden !== "1") return;
+    // 用户主动播放且仍在播放时不恢复，避免播放中封面突然盖回来
+    if(video.dataset.userAttempted === "1" && !video.paused && !video.ended) return;
+    cover.dataset.coverHidden = "0";
+    cover.classList.remove("cover-hide");
 }
 
 function bindVideoCover(video){
@@ -906,50 +921,49 @@ function bindVideoCover(video){
         extractSkipIntro(video.dataset.altSrc || "")
     ) || 0;
 
-    let finished = false;
-    const finish = ()=>{ if(finished) return; finished = true; hideVideoCover(video); };
     // 关键门控：用户没点播放前，封面绝不淡出。
     // 预加载/进入视口时 HLS 会 seek 到 skip 秒并触发 seeked/playing —— 这些阶段必须忽略，
-    // 否则封面在后台就被提前撤掉，露出的就是正在加载的黑屏（上一版失败的根因）。
+    // 否则封面在后台就被提前撤掉，露出的就是正在加载的黑屏。
     const userStarted = ()=> video.dataset.userAttempted === "1";
+    const coverVisible = ()=> cover.dataset.coverHidden !== "1" && cover.style.display !== "none";
 
-    // 信号1（最准）：requestVideoFrameCallback 的 mediaTime = 真正上屏那一帧的时间戳。
-    // 必须用 mediaTime 而非 currentTime —— HLS seek 后 currentTime 会瞬间虚高到 15，
-    // 但那一刻第 15 秒的帧还没解码上屏，据此淡出同样会露出黑屏。
+    // 核心修复：旧版用一次性 finished 标志 + once 兜底，暂停恢复后帧回调/轮询都已
+    // 停止且不会重启，导致封面永久盖住视频（画面静止但有声音、进度条在跑）。
+    // 改为「持续监听 + 状态驱动」：淡出操作幂等，封面一恢复、画面一就绪就自动再次淡出，
+    // 不再依赖任何一次性标志，也就不需要 rearmCover。
+    const tryHide = ()=>{ if(coverVisible() && userStarted()) hideVideoCover(video); };
+
+    // 信号1（最准）：rVFC 的 mediaTime = 真正上屏那一帧的时间戳，持续注册、循环不断链。
     if(typeof video.requestVideoFrameCallback === "function"){
         const onFrame = (now, metadata)=>{
-            if(finished) return;
-            if(!userStarted()){
-                try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
-                return;
-            }
+            try{ video.requestVideoFrameCallback(onFrame); }catch(e){}  // 先续上，保证循环永不断
+            if(!coverVisible() || !userStarted()) return;
             const mt = metadata && typeof metadata.mediaTime === "number" ? metadata.mediaTime : -1;
             const shown = mt >= 0 ? mt : (video.currentTime || 0);
-            if(shown >= 0 && (skip <= 0 || shown >= skip - 0.5)){
-                finish();   // skip 秒的真实画面已上屏，此刻才撤封面
-            }else{
-                try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
-            }
+            if(shown >= 0 && (skip <= 0 || shown >= skip - 0.5)) hideVideoCover(video);
         };
         try{ video.requestVideoFrameCallback(onFrame); }catch(e){}
     }
 
-    // 信号2（兜底，旧 WebView 无 rVFC）：仅用户点击后生效；要求有后续可播放帧(readyState>=3)
-    // 且时间到位，远高于上一版 readyState>=2 的门槛，避免"只有当前一帧但仍黑"时误判。
+    // 信号2（兜底，旧 WebView 无 rVFC）：持续轮询、状态驱动，不因一次淡出停止。
     const pollReady = ()=>{
-        if(finished) return;
-        if(!userStarted()){ setTimeout(pollReady, 200); return; }
+        setTimeout(pollReady, 200);
+        if(!coverVisible() || !userStarted()) return;
         const t = video.currentTime || 0;
-        if((skip <= 0 || t >= skip - 0.5) && video.readyState >= 3){
-            finish();
-        }else{
-            setTimeout(pollReady, 150);
-        }
+        if((skip <= 0 || t >= skip - 0.5) && video.readyState >= 3) hideVideoCover(video);
     };
     setTimeout(pollReady, 200);
 
-    // 终极兜底：用户点击后 8 秒强制淡出，杜绝封面永久盖住画面。
-    video.addEventListener("play", ()=>{ setTimeout(finish, 8000); }, {once:true});
+    // 兜底：每次用户点播放后 8 秒强制淡出（幂等，重复注册无副作用；清掉旧 timer 防累积）。
+    let hideTimer = null;
+    video.addEventListener("play", ()=>{
+        if(hideTimer) clearTimeout(hideTimer);
+        hideTimer = setTimeout(tryHide, 8000);
+    });
+
+    // 划走/暂停/结束：恢复封面，保证再次进入视口或再次点击时有画面顶住，不再黑屏。
+    video.addEventListener("pause", ()=>{ showVideoCover(video); });
+    video.addEventListener("ended", ()=>{ showVideoCover(video); });
 }
 
 function initHlsVideo(){
