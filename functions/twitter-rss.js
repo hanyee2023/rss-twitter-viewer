@@ -52,10 +52,15 @@ const NITTER_INSTANCES = [
 // 稳定性策略：单源单次只打 1 个实例（成功即返回），失败才顺延下一个；
 //   跨后缀选 4 个，分散同一账号池被 scraper 耗尽导致的 10-40s stall 风险。
 const XITTER_RSS_INSTANCES = [
-  'https://xitter.cf',       // 主：实测 /rss 返回 22 条、当天新鲜数据、图片直链
-  'https://teapaw.org',      // 备：同源跨后缀，实测 /rss 可用
-  'https://nitter.gq',       // 备：同源跨后缀，实测 /rss 可用
-  'https://xitter.gq',       // 备：同源跨后缀，实测 /rss 可用
+  // 2026-12-16 主源切换：xcopy.uk 的 /rss 视频是格式A（<source src="...mp4"> 直链），
+  // 前端 parseRSS 的 videoAttrReg 可直接识别播放；实测 6/6 账号命中、最新推文 3~13h 内、
+  // 数据中心 IP 友好、对账号覆盖好。相比 xitter.cf（视频仅 alt="Video" 封面、无直链），
+  // 一次请求即可同时拿到图片 + 视频，零额外 CPU、不补抓、不改抓取时机。
+  'https://xcopy.uk',        // 主：账号覆盖全、更新及时、视频带 mp4 直链（格式A）
+  'https://xitter.cf',       // 备：xcopy 无条目/失败时回退（视频多为纯封面，但保证不断更）
+  'https://teapaw.org',      // 备：同源跨后缀
+  'https://nitter.gq',       // 备：同源跨后缀
+  'https://xitter.gq',       // 备：同源跨后缀
 ];
 
 const SYNDICATION_BASE = 'https://syndication.twitter.com/srv/timeline-profile/screen-name/';
