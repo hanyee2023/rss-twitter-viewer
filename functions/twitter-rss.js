@@ -10,12 +10,15 @@
 const DEFAULT_MAX_ITEMS = 30;   // 每源每次返回上限：50→30，降低回源解析 CPU（仍保留约 3 天/源 @10条）
 const ABSOLUTE_MAX_ITEMS = 50;  // ?max= 硬上限：100→50，与默认值对齐，避免单请求解析量过大
 
-// ── 数据源优先级（2026-12-16 改造：移除 Xitter RSS）────────────────
-// A. Nitter HTML 解析（下方 NITTER_INSTANCES，xcopy.uk 置顶）：主力，一次抓到图片 + 视频直链
-// B. Syndication API：官方后端补充
-// C. KV 归档：历史兜底
-// 说明：Xitter 系实例 RSS 的视频只有 alt="Video" 封面、无 mp4 直链，导致视频只显示预览图，
-//   故 2026-12-16 移除该方案，改以 xcopy.uk 的 HTML 页为主力（其 <video data-url=...mp4> 一次给全）。
+// ── 数据源优先级（2026-12-17 改造：xcopy.uk RSS 恢复为主力）────────────────
+// A. xcopy.uk RSS 直取（XCOPY_RSS_INSTANCES）：主力。轻量（约 HTML 的 1/4）、CDN 友好、
+//    且视频是 <source src="...mp4"> 格式A带直链，一次请求同时拿到文字+图片+视频。
+// B. Nitter HTML 解析（NITTER_INSTANCES）：RSS 失败时回退。
+// C. Syndication API：官方后端补充
+// D. KV 归档：历史兜底
+// 说明：2026-12-17 Nitter HTML 路线被 Worker 出口 IP 集体 429/403 限流打挂，
+//   而实测 xcopy.uk 的 /rss 端点无限流、视频带 mp4 直链，故恢复轻量 RSS 直取为主力。
+//   只保留 xcopy.uk：其他同源实例（xitter.cf 等）的 RSS 只有 alt="Video" 封面、无直链。
 // 稳定性原则：单源单次只打 1 个实例（成功即返回）、新鲜度只标注不重试、归档仅新条目才写，
 //   把 KV 写入压到额度安全区，追求长期稳定运行。
 //
@@ -47,9 +50,15 @@ const NITTER_INSTANCES = [
 ];
 
 
-// 2026-12-16 改造：移除 Xitter RSS 方案（该系实例 RSS 的视频仅 alt="Video" 封面、无 mp4 直链，
-// 导致视频只显示预览图）。现在数据源为 Nitter HTML（xcopy.uk 置顶，一次抓到图片+视频直链）
-// → Syndication API → KV 归档。
+// 2026-12-17 恢复轻量 RSS 直取为主力：Nitter HTML 路线被 Worker 出口 IP 集体 429/403 限流打挂。
+// 实测 xcopy.uk 的 /rss 端点无限流、体积约为网页的 1/4（102KB vs 406KB），
+// 且视频是 <source src="...mp4"> 格式A带直链，一次请求同时拿到文字+图片+视频。
+// 只保留 xcopy.uk 一个：其他同源实例（xitter.cf 等）的 RSS 只有 alt="Video" 封面、无直链。
+const XCOPY_RSS_INSTANCES = [
+  'https://xcopy.uk',
+];
+
+// 数据源：xcopy.uk RSS（主力，轻+带视频）→ Nitter HTML → Syndication API → KV 归档。
 
 const SYNDICATION_BASE = 'https://syndication.twitter.com/srv/timeline-profile/screen-name/';
 
@@ -337,7 +346,93 @@ function extractLatestItemTime(items) {
   return latest;
 }
 
-// ─── 方案 A：Nitter HTML 解析（主力）──────────────────────
+// ─── 方案 A：xcopy.uk RSS 直取（主力，轻量 + 带视频直链）────────────────────
+// 直接抓 /<用户名>/rss，无需过 HTML 页验证墙；RSS 体积约为网页的 1/4，
+// 大幅降低 Cloudflare Worker 出口 IP 被限流（429/403）的概率。
+// xcopy.uk 的 RSS item 内视频是 <video poster=...><source src="...mp4">（格式A），
+// 原样透传即可，前端 parseRSS 直接识别播放，无需补抓、无需 mp4/m3u8 转换。
+// 单源单次只打 1 个实例（成功即返回），失败回退 Nitter HTML。
+async function fetchFromRss(username, maxItems, diag = []) {
+  for (const base of XCOPY_RSS_INSTANCES) {
+    try {
+      const res = await fetch(base + '/' + username + '/rss', {
+        headers: {
+          'User-Agent': FETCH_UA,
+          'Accept': 'application/rss+xml, application/xml, text/xml',
+        },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT),
+        redirect: 'follow',
+      });
+      if (!res.ok) {
+        diag.push(`xcopy.uk/rss: HTTP ${res.status}`);
+        continue;
+      }
+      const xml = await res.text();
+
+      // 验证墙 / 限流 / 非 RSS 检测（失败立即回退 Nitter HTML）
+      if (xml.includes('Just a moment') || xml.includes('Quick check')
+          || xml.includes('Making sure you') || xml.includes('challenge-platform')
+          || /rate limit|too many requests/i.test(xml)) {
+        diag.push('xcopy.uk/rss: 验证墙/限流');
+        continue;
+      }
+      if (!xml.includes('<rss') || !xml.includes('<item>')) {
+        diag.push('xcopy.uk/rss: 非RSS内容');
+        continue;
+      }
+
+      const items = xml.match(/<item>[\s\S]*?<\/item>/g) || [];
+      if (items.length === 0) {
+        diag.push('xcopy.uk/rss: 无条目');
+        continue;
+      }
+
+      const avatarUrl = extractRssAvatar(xml);
+      // 把实例域名归一到 x.com：<link> → x.com/...，正文 t.co 还原为 t.co。
+      // 正文里的站内链接（hashtag 搜索、@用户等）xcopy.uk/xxx 也归一到 x.com/xxx，
+      // 避免前端把这些已限流实例链接当媒体去代理。
+      // 图片/头像/视频本身是 pbs.twimg.com / video.twimg.com 直链，不受影响；
+      // <video><source src=mp4> 原样保留，前端可直接播放。
+      const normalized = items.slice(0, maxItems).map(it => {
+        let x = it;
+        x = x.replace(/(https?:\/\/)xcopy\.uk\/t\.co\//g, '$1t.co/');
+        x = x.replace(/(<link>)https?:\/\/[^/]+\//g, '$1https://x.com/');
+        // 正文 href 里的站内链接：search→x.com/search，@用户→x.com/用户
+        x = x.replace(/(href="https?:\/\/)xcopy\.uk\//g, '$1https://x.com/');
+        return x;
+      });
+
+      const rss =
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<rss version="2.0">\n' +
+        '<channel>\n' +
+        '<title>@' + escapeXml(username) + ' / Twitter</title>\n' +
+        '<link>https://x.com/' + escapeXml(username) + '</link>\n' +
+        '<description>Twitter 时间线 - @' + escapeXml(username) + '（via xcopy.uk/rss）</description>\n' +
+        '<language>zh-CN</language>\n' +
+        buildChannelImage(username, avatarUrl) +
+        '<lastBuildDate>' + new Date().toUTCString() + '</lastBuildDate>\n' +
+        normalized.join('\n') + '\n' +
+        '</channel>\n' +
+        '</rss>';
+
+      // 新鲜度只标注、不换实例（稳定优先）
+      const latestTs = extractLatestItemTime(normalized);
+      if (latestTs && (Date.now() - latestTs) > STALE_THRESHOLD_MS) {
+        const days = Math.max(1, Math.round((Date.now() - latestTs) / 86400000));
+        return rss.replace(/(<description>[^<]*)/, `$1｜注意：最新内容约 ${days} 天前，源站缓存滞后`);
+      }
+      return rss;
+    } catch (e) {
+      diag.push(`xcopy.uk/rss: ${e && e.message ? e.message : 'fetch失败'}`);
+      continue;
+    }
+  }
+  return null;
+}
+
+
+// ─── 方案 B：Nitter HTML 解析（兜底）──────────────────────
 async function fetchFromNitter(username, maxItems, diag = []) {
   const hostOf = (b) => b.replace('https://', '');
   const now = Date.now();
@@ -1111,9 +1206,14 @@ export async function onRequest({ request, env }) {
 
   // KV 缓存（绑定名 RSS_VIDEO_CACHE，需在 Cloudflare 后台绑定；命名须为合法标识符，不能含连字符）
   // 命中则直接返回，毫秒级、不再回源打 Nitter，既提速又抗 Nitter 限流/封锁
+  // 2026-12-17 缓存键升级到 v3：主数据源改回 xcopy.uk RSS（带视频直链），
+  // 旧键 twrss:* / twrssv2:* 存的是「只有封面」或「429 失败」的旧内容。换键名让所有旧缓存自动失效，
+  // 无需去 KV 后台逐条删；旧键无人读取，TTL 到期后由 Cloudflare 自动清除。
+  // fresh=1：跳过读缓存、强制回源并覆盖写入，用于手动强制刷新单个源。
   const kv = env && env.RSS_VIDEO_CACHE;
-  const cacheKey = `twrss:${username}:${maxItems}`;
-  if (kv) {
+  const forceFresh = url.searchParams.get('fresh') === '1';
+  const cacheKey = `twrssv3:${username}:${maxItems}`;
+  if (kv && !forceFresh) {
     try {
       const cached = await kv.get(cacheKey, { type: "text" });
       if (cached) {
@@ -1131,13 +1231,18 @@ export async function onRequest({ request, env }) {
     }
   }
 
-  // 方案 A（主力）：Nitter HTML 解析——xcopy.uk 置顶，一次抓到图片 + 视频直链。
-  // 诊断信息统一记入 nitterDiag，供最终错误提示与观测使用。
-  const nitterDiag = [];
-  let rss = await fetchFromNitter(username, maxItems, nitterDiag);
+  const fetchDiag = [];
+  // 方案 A（主力）：xcopy.uk RSS 直取——轻量、CDN 友好、视频带 mp4 直链，一次抓到图片+视频。
+  let rss = await fetchFromRss(username, maxItems, fetchDiag);
   let gotReal = !!rss;
 
-  // 方案 B：Nitter 全失败，回退到 Syndication API
+  // 方案 B：RSS 失败，回退 Nitter HTML 解析（多实例依次回退）
+  if (!rss) {
+    rss = await fetchFromNitter(username, maxItems, fetchDiag);
+    gotReal = !!rss;
+  }
+
+  // 方案 C：RSS + Nitter 全失败，回退 Syndication API
   if (!rss) {
     const syn = await fetchFromSyndication(username, maxItems);
     gotReal = !!syn;
@@ -1146,7 +1251,7 @@ export async function onRequest({ request, env }) {
     }
   }
 
-  // 方案 C：以上全失败 → 读 KV 归档兜底，返回历史条目而非空 feed
+  // 方案 D：以上全失败 → 读 KV 归档兜底，返回历史条目而非空 feed
   let archiveFallback = false;
   if (!rss) {
     const archived = await readArchive(kv, username);
@@ -1154,10 +1259,10 @@ export async function onRequest({ request, env }) {
       rss = buildArchiveRss(username, archived.items, archived.avatar);
       archiveFallback = true;
     } else {
-      const detail = nitterDiag.length ? nitterDiag.join('；') : '未知原因';
+      const detail = fetchDiag.length ? fetchDiag.join('；') : '未知原因';
       rss = buildEmptyRss(
         username,
-        `所有数据源均不可用（Nitter HTML / Syndication）（${detail}）。可能是实例失效或 Twitter 风控限制，请稍后重试。`
+        `所有数据源均不可用（xcopy.uk RSS / Nitter HTML / Syndication）（${detail}）。可能是实例失效或 Twitter 风控限制，请稍后重试。`
       );
     }
   }
