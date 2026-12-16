@@ -41,6 +41,8 @@ const SYNDICATION_BASE = 'https://syndication.twitter.com/srv/timeline-profile/s
 
 const FETCH_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const FETCH_TIMEOUT = 4000;   // 单实例超时 10s→4s：失效实例快速失败，避免回源被挂起拖垮整体耗时
+const STALE_THRESHOLD_MS = 48 * 3600 * 1000; // 新鲜度阈值：最新推文距今>48h 视为陈旧快照，不立即采用，换下一个实例重试
+                                              // 解决「同一实例对不同账号返回旧快照却因结构完整被采纳」导致多数账号停更的问题
 
 function corsHeaders(extra = {}) {
   return {
@@ -304,12 +306,29 @@ function hasTimeline(html) {
       || html.includes('class="tweet"');
 }
 
+// 从 RSS item 列表里提取最新的 pubDate 时间戳（毫秒）；无有效日期返回 0
+// 用于判断某个实例返回的是否为「陈旧快照」，避免结构完整但内容过期的数据被采纳
+function extractLatestItemTime(items) {
+  let latest = 0;
+  for (const it of items) {
+    const m = String(it).match(/<pubDate>([^<]*)<\/pubDate>/i);
+    if (!m) continue;
+    const t = Date.parse(m[1].trim());
+    if (!isNaN(t) && t > latest) latest = t;
+  }
+  return latest;
+}
+
 // ─── 方案 A：Nitter HTML 解析（多实例回退）──────────────────────
 async function fetchFromNitter(username, maxItems, diag = []) {
   const hostOf = (b) => b.replace('https://', '');
+  const now = Date.now();
+  // 新鲜度机制：某实例返回结构完整但内容陈旧的快照时，不再立即采纳，而是记录下来继续试下一个实例。
+  // bestStale 保存「相对最新」的一份陈旧数据，若所有实例都只给旧数据，最后兜底返回它并标注滞后。
+  let bestStale = null;
   // 限制实例尝试数：回源 CPU 峰值主要来自失败/超时后的反复解析。
   // 2026-12-15 起试前 4 个（均为实测可用实例），失效实例已移出前 4，不参与重试。
-  // 首个实例成功即 return，故正常场景 CPU 与原来持平；仅大面积失效时才顺延回退。
+  // 首个「新鲜」实例成功即 return，正常场景 CPU 与原来持平；仅遇到旧快照/大面积失效时才顺延回退。
   for (const base of NITTER_INSTANCES.slice(0, 4)) {
     try {
       const res = await fetch(base + '/' + username, {
@@ -372,11 +391,33 @@ async function fetchFromNitter(username, maxItems, diag = []) {
         '</channel>\n' +
         '</rss>';
 
+      // 新鲜度校验：实例可能返回结构完整、但最新推文是几天前的旧快照（不同账号新鲜度不同）。
+      // 若最新一条距今超过阈值，判定为陈旧——不立即 return，记录下来继续试下一个实例。
+      const latestTs = extractLatestItemTime(items);
+      if (latestTs && (now - latestTs) > STALE_THRESHOLD_MS) {
+        diag.push(`${hostOf(base)}: 数据陈旧(最新 ${new Date(latestTs).toISOString().slice(0, 10)})`);
+        if (!bestStale || latestTs > bestStale.latestTs) {
+          bestStale = { rss, latestTs, host: hostOf(base) };
+        }
+        continue;
+      }
+
       return rss;
     } catch (e) {
       diag.push(`${hostOf(base)}: ${e && e.message ? e.message : 'fetch失败'}`);
       continue;
     }
+  }
+
+  // 所有实例都失败或只返回陈旧数据：取「相对最新」的一份兜底返回，并在 description 标注滞后，
+  // 让用户知道内容可能不是最新的（好过返回空 feed 或完全停更）。
+  if (bestStale) {
+    const days = Math.max(1, Math.round((now - bestStale.latestTs) / 86400000));
+    const marked = bestStale.rss.replace(
+      /(<description>[^<]*)/,
+      `$1｜注意：该源最新内容约 ${days} 天前，Nitter 各实例缓存均滞后`
+    );
+    return marked;
   }
   return null;
 }
