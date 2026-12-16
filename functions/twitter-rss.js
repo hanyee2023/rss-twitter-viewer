@@ -1187,6 +1187,87 @@ export async function onRequest({ request, env }) {
 
   const url = new URL(request.url);
 
+  // ─── 线上探针（临时诊断，可删）──────────────────────────────────
+  // 用法：/twitter-rss?probe=1&user=用户名
+  // 从 Cloudflare Worker 出口实际抓取多个候选 URL，如实报告能否抓到内容/验证墙/视频直链。
+  // 完全独立于主链：不读不写 KV、不影响正常订阅。只诊断 xitter.cf 与几个 RSS 候选。
+  if (url.searchParams.get('probe') === '1') {
+    const u = (url.searchParams.get('user') || 'Veritasium').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'Veritasium';
+    const targets = [
+      { name: 'xitter.cf 主页HTML', url: `https://xitter.cf/${u}` },
+      { name: 'xitter.cf RSS',      url: `https://xitter.cf/${u}/rss` },
+      { name: 'xcopy.uk 主页HTML',  url: `https://xcopy.uk/${u}` },
+      { name: 'xcopy.uk RSS',       url: `https://xcopy.uk/${u}/rss` },
+      { name: 'netbub RSS',         url: `https://nitter.netbub.com/${u}/rss` },
+      { name: 'privacy2026 RSS',    url: `https://shitter.privacy2026.st/${u}/rss` },
+    ];
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    const results = [];
+    for (const t of targets) {
+      const row = { name: t.name, url: t.url, http: 0, size: 0, wall: false, isRss: false, items: 0, mp4: 0, m3u8: 0, altVideo: 0, latest: '', note: '' };
+      try {
+        const res = await fetch(t.url, {
+          headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9', 'Accept': 'text/html,application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8' },
+          signal: AbortSignal.timeout(12000),
+          redirect: 'follow',
+        });
+        row.http = res.status;
+        const body = await res.text();
+        row.size = body.length;
+        row.wall = /just a moment|quick check|challenge-platform|making sure you|cf-challenge|verify you are human|checking your browser|anubis|proof of work|attention required/i.test(body);
+        row.isRss = body.includes('<rss') && body.includes('<item>');
+        row.items = (body.match(/<item>/g) || []).length;
+        row.mp4 = (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length;
+        row.m3u8 = (body.match(/\.m3u8/g) || []).length;
+        row.altVideo = (body.match(/alt="Video"/g) || []).length;
+        // 最新条目距今
+        const ds = body.match(/<pubDate>([^<]*)<\/pubDate>/g) || [];
+        if (ds.length) {
+          const ts = ds.map(d => Date.parse(d.replace(/<[^>]+>/g, '').trim())).filter(x => !isNaN(x));
+          if (ts.length) {
+            const h = Math.round((Date.now() - Math.max(...ts)) / 3600000);
+            row.latest = h < 720 ? h + 'h' : Math.round(h / 24) + 'd';
+          }
+        }
+        if (row.wall) row.note = '验证墙/人机验证';
+        else if (row.http === 200 && row.isRss && row.mp4 > 0) row.note = '可用·带视频直链';
+        else if (row.http === 200 && row.isRss) row.note = 'RSS可用·无视频直链';
+        else if (row.http === 200) row.note = 'HTML可达·无视频标记';
+        else row.note = '不可达/被拒';
+      } catch (e) {
+        row.note = '抓取失败: ' + (e && e.message ? e.message : String(e));
+      }
+      results.push(row);
+    }
+    // 生成纯文本报告，浏览器直接可读
+    const lines = [
+      `线上探针报告（Worker出口）用户=@${u} 时间=${new Date().toISOString()}`,
+      '',
+      '名称'.padEnd(20) + 'HTTP'.padEnd(7) + '大小'.padEnd(9) + '墙'.padEnd(4) + 'RSS'.padEnd(5) + '条目'.padEnd(6) + 'mp4'.padEnd(5) + '封面'.padEnd(6) + '最新'.padEnd(6) + '结论',
+      '-'.repeat(110),
+    ];
+    for (const r of results) {
+      lines.push(
+        r.name.padEnd(20) +
+        String(r.http).padEnd(7) +
+        String(r.size).padEnd(9) +
+        (r.wall ? '是' : '否').padEnd(4) +
+        (r.isRss ? '是' : '否').padEnd(5) +
+        String(r.items).padEnd(6) +
+        String(r.mp4).padEnd(5) +
+        String(r.altVideo).padEnd(6) +
+        r.latest.padEnd(6) +
+        r.note
+      );
+    }
+    lines.push('', '说明：墙=是否验证墙；mp4=video.twimg.com 视频直链数；封面=alt="Video"纯封面数；最新=最新条目距今');
+    return new Response(lines.join('\n'), {
+      status: 200,
+      headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    });
+  }
+  // ─── 线上探针结束 ──────────────────────────────────────────────
+
   const username = (url.searchParams.get('user') || '')
     .replace(/[^a-zA-Z0-9_]/g, '')
     .slice(0, 15);
