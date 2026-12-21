@@ -573,6 +573,13 @@ async function loadAllRSS(){
                         if(diag && /实例|失效|不可用|失败|超时|未识别|验证页/.test(diag)){
                             failedFeeds.push({name: f.name, url: f.url, error: diag});
                         }
+                        // 有新则更新、无新保持：本次没抓到新内容时，沿用 rss_cache_ 里的旧缓存，
+                        // 不把该源清空（否则管理页会显示"暂无数据"、主页丢内容）。失败提示仍保留。
+                        const oldCache = getRssCache(f.url);
+                        if(oldCache && oldCache.items && oldCache.items.length > 0){
+                            allGroups.push(oldCache.items);
+                            continue;
+                        }
                     }
                     allGroups.push(items || []);
                 }
@@ -1111,7 +1118,19 @@ function renderFeedSection(title, feeds, isTwitter){
         const avatarStyle = escapeAttr(getAvatarStyle(avatarKey));
 
         // 计算该订阅源的最新更新时间和未读数
-        const feedItems = localCacheArticles.filter(item => String(item.sourceUrl || "").trim() === String(f.url || "").trim());
+        let feedItems = localCacheArticles.filter(item => String(item.sourceUrl || "").trim() === String(f.url || "").trim());
+        // 即使文章缓存里没有该源条目，也回退到 rss_cache_ 历史缓存取最新时间，
+        // 这样"哪怕最新消息是几天前的，也显示具体时间"，不再显示"暂无数据"。
+        if(feedItems.length === 0){
+            const oldCache = getRssCache(f.url);
+            if(oldCache && oldCache.items && oldCache.items.length > 0){
+                feedItems = oldCache.items.map(item => ({
+                    ...item,
+                    sourceUrl: item.sourceUrl || f.url,
+                    link: item.link || ""
+                }));
+            }
+        }
         let latestTime = "暂无数据";
         let unreadCount = 0;
         if(feedItems.length > 0){
@@ -1292,8 +1311,11 @@ document.getElementById("confirmAddTwitter").onclick = function(){
         showToast("请输入 Twitter 用户名");
         return;
     }
+    // 只抓转推：输入「用户名/reposts」时识别后缀；不加后缀则完全走原逻辑。
+    const isReposts = /\/reposts\/?$/i.test(raw);
+    let userPart = isReposts ? raw.replace(/\/reposts\/?$/i, "") : raw;
     // 去掉 @ 前缀，只保留用户名部分
-    let username = raw.replace(/^@+/, "").replace(/^https?:\/\/(x|twitter)\.com\//i, "").replace(/\/.*$/, "").trim();
+    let username = userPart.replace(/^@+/, "").replace(/^https?:\/\/(x|twitter)\.com\//i, "").replace(/\/.*$/, "").trim();
     // 只允许字母、数字、下划线
     username = username.replace(/[^a-zA-Z0-9_]/g, "");
     if (!username) {
@@ -1305,7 +1327,7 @@ document.getElementById("confirmAddTwitter").onclick = function(){
     // 旧版曾用 location.origin 拼接，导致经自定义域名 mypear.ccwu.cc 访问时，
     // 生成的 Twitter RSS 订阅地址也指向该自定义域名；该域名在手机端失效后订阅全部无法加载。
     // 改为固定官方域名后，无论从哪个域名进入，订阅地址始终可用。
-    const twitterRssUrl = "https://rss-twitter-viewer.pages.dev" + "/twitter-rss?user=" + username;
+    const twitterRssUrl = "https://rss-twitter-viewer.pages.dev" + "/twitter-rss?user=" + username + (isReposts ? "/reposts" : "");
 
     if (feedList.some(item => item.url === twitterRssUrl)) {
         showToast("该 Twitter 订阅已存在");
@@ -1313,7 +1335,7 @@ document.getElementById("confirmAddTwitter").onclick = function(){
     }
 
     feedList.push({
-        name: "@" + username,
+        name: "@" + username + (isReposts ? "·转推" : ""),
         category: "video",
         url: twitterRssUrl
     });
@@ -1322,7 +1344,7 @@ document.getElementById("confirmAddTwitter").onclick = function(){
     localStorage.removeItem(LAST_REFRESH_KEY);
 
     document.getElementById("twitterUserInput").value = "";
-    showToast("Twitter 订阅添加成功：@" + username);
+    showToast("Twitter 订阅添加成功：@" + username + (isReposts ? "（仅转推）" : ""));
     initLoadAllCache();
     showPage(pageManage, "管理订阅");
 }
