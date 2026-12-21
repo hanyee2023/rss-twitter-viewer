@@ -341,9 +341,13 @@ function extractLatestItemTime(items) {
 }
 
 // ─── 方案 A：Nitter HTML 解析（主力）──────────────────────
-async function fetchFromNitter(username, maxItems, diag = []) {
+async function fetchFromNitter(username, maxItems, diag = [], isReposts = false) {
   const hostOf = (b) => b.replace('https://', '');
   const now = Date.now();
+  // 2026-12-17：/reposts 后缀订阅——只抓转推 tab。
+  // 仅当订阅地址 user 参数带 /reposts 后缀时 isReposts=true，抓取路径加 /reposts；
+  // 普通订阅不加后缀，走原逻辑（默认时间线），互不影响。
+  const timelinePath = isReposts ? '/reposts' : '';
   // 稳定优先：新鲜度只做标注、不换实例重试。
   // 旧版「数据旧就继续试下一个实例」会为一个源连打 4 个实例，放大 CPU 与上游账号池压力，
   // 与「长期稳定不超限」目标冲突。现在首个成功实例即返回；若数据陈旧仅在 description 标注。
@@ -352,7 +356,7 @@ async function fetchFromNitter(username, maxItems, diag = []) {
   // 首个「新鲜」实例成功即 return，正常场景 CPU 与原来持平；仅遇到旧快照/大面积失效时才顺延回退。
   for (const base of NITTER_INSTANCES.slice(0, 4)) {
     try {
-      const res = await fetch(base + '/' + username, {
+      const res = await fetch(base + '/' + username + timelinePath, {
         headers: {
           'User-Agent': FETCH_UA,
           'Accept': 'text/html,application/xhtml+xml',
@@ -402,9 +406,9 @@ async function fetchFromNitter(username, maxItems, diag = []) {
         '<?xml version="1.0" encoding="UTF-8"?>\n' +
         '<rss version="2.0">\n' +
         '<channel>\n' +
-        '<title>@' + username + ' / Twitter</title>\n' +
+        '<title>@' + username + (isReposts ? ' / 转推' : '') + ' / Twitter</title>\n' +
         '<link>https://x.com/' + username + '</link>\n' +
-        '<description>Twitter 时间线 - @' + username + '（via ' + base.replace('https://', '') + '）</description>\n' +
+        '<description>Twitter ' + (isReposts ? '转推时间线' : '时间线') + ' - @' + username + '（via ' + base.replace('https://', '') + '）</description>\n' +
         '<language>zh-CN</language>\n' +
         buildChannelImage(username, avatarUrl) +
         '<lastBuildDate>' + new Date().toUTCString() + '</lastBuildDate>\n' +
@@ -988,10 +992,10 @@ function extractItemLink(itemXml) {
 
 // 回源成功后合并归档：新条目在前、按 link 去重、超出上限裁剪、TTL 续期
 // 存储结构：{ items: [...], avatar: 头像URL }——头像一并归档，回源全挂时的兜底 RSS 也能显示真头像
-async function updateArchive(kv, username, freshItems, avatarUrl) {
+async function updateArchive(kv, username, freshItems, avatarUrl, keySuffix = '') {
   if (!kv || !freshItems || freshItems.length === 0) return;
   try {
-    const archKey = `twarch:${username}`;
+    const archKey = `twarch:${username}${keySuffix}`;
     let old = [];
     let oldAvatar = '';
     try {
@@ -1037,10 +1041,10 @@ async function updateArchive(kv, username, freshItems, avatarUrl) {
 }
 
 // 读取归档（回源失败时兜底）。兼容旧格式（纯数组）与新格式（{items, avatar}）
-async function readArchive(kv, username) {
+async function readArchive(kv, username, keySuffix = '') {
   if (!kv) return null;
   try {
-    const raw = await kv.get(`twarch:${username}`, { type: 'text' });
+    const raw = await kv.get(`twarch:${username}${keySuffix}`, { type: 'text' });
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
@@ -1249,7 +1253,12 @@ export async function onRequest({ request, env }) {
 
   // ─── 线上探针结束 ──────────────────────────────────────────────
 
-  const username = (url.searchParams.get('user') || '')
+  // 2026-12-17：/reposts 后缀订阅——user 参数形如「用户名/reposts」时只抓转推 tab。
+  // 必须在下面清洗斜杠之前检测，否则 /reposts 会被 replace 掉而无法识别。
+  const rawUser = (url.searchParams.get('user') || '').trim();
+  const isReposts = /\/reposts\/?$/i.test(rawUser);
+  const username = rawUser
+    .replace(/\/reposts\/?$/i, '')   // 去掉转推后缀，只留用户名
     .replace(/[^a-zA-Z0-9_]/g, '')
     .slice(0, 15);
 
@@ -1274,7 +1283,8 @@ export async function onRequest({ request, env }) {
   // fresh=1：跳过读缓存、强制回源并覆盖写入，用于手动强制刷新单个源。
   const kv = env && env.RSS_VIDEO_CACHE;
   const forceFresh = url.searchParams.get('fresh') === '1';
-  const cacheKey = `twrssv5:${username}:${maxItems}`;
+  // reposts 订阅用独立缓存键，避免与同一用户名的普通订阅串内容
+  const cacheKey = `twrssv5:${username}:${maxItems}${isReposts ? ':reposts' : ''}`;
   if (kv && !forceFresh) {
     try {
       const cached = await kv.get(cacheKey, { type: "text" });
@@ -1296,7 +1306,7 @@ export async function onRequest({ request, env }) {
   const fetchDiag = [];
   // 方案 A（主力）：Nitter HTML 解析——xitter.cf 首位，视频为 <source src=mp4> 直链，
   //   一次抓全文字+图片+视频（21 条含 15 个 mp4）。这是「视频只有预览图」的根治路径。
-  let rss = await fetchFromNitter(username, maxItems, fetchDiag);
+  let rss = await fetchFromNitter(username, maxItems, fetchDiag, isReposts);
   let gotReal = !!rss;
 
   // 方案 B：Nitter 全失败，回退 Syndication API
@@ -1311,7 +1321,7 @@ export async function onRequest({ request, env }) {
   // 方案 C：以上全失败 → 读 KV 归档兜底，返回历史条目而非空 feed
   let archiveFallback = false;
   if (!rss) {
-    const archived = await readArchive(kv, username);
+    const archived = await readArchive(kv, username, isReposts ? ':reposts' : '');
     if (archived) {
       rss = buildArchiveRss(username, archived.items, archived.avatar);
       archiveFallback = true;
@@ -1343,7 +1353,7 @@ export async function onRequest({ request, env }) {
   if (kv && gotReal) {
     try {
       const itemMatches = rss.match(/<item>[\s\S]*?<\/item>/g) || [];
-      await updateArchive(kv, username, itemMatches.slice(0, maxItems), extractRssAvatar(rss));
+      await updateArchive(kv, username, itemMatches.slice(0, maxItems), extractRssAvatar(rss), isReposts ? ':reposts' : '');
     } catch (e) {
       console.warn("twitter-rss 归档合并失败（不影响本次返回）：", e);
     }
