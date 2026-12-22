@@ -1333,68 +1333,92 @@ export async function onRequest({ request, env }) {
   // 能否命中。只读，不读写 KV、不影响主链。
   if (url.searchParams.get('probe') === '4') {
     const u = (url.searchParams.get('user') || 'NASA').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'NASA';
-    const lines = [`探针4 Syndication结构采样（Worker出口）用户=@${u}`];
-    const endpoint = 'https://syndication.twitter.com/srv/timeline-profile/screen-name/' + u;
-    try {
-      const res = await fetch(endpoint, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36', 'Accept': 'text/html' },
-        signal: AbortSignal.timeout(15000),
-      });
-      const body = await res.text();
-      lines.push(`HTTP ${res.status} 大小 ${body.length}`);
-      const m = body.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/)
-             || body.match(/__NEXT_DATA__[\s\S]*?<script[^>]*>([\s\S]*?)<\/script>/);
-      if (!m) {
-        lines.push('未找到 __NEXT_DATA__ 脚本块');
-        lines.push('片段: ' + body.slice(0, 300).replace(/\s+/g, ' '));
-      } else {
-        let data;
-        try {
-          data = JSON.parse(m[1].replace(/[\x00-\x1f]/g, ' '));
-          lines.push('JSON 解析成功');
-        } catch (e) {
-          lines.push('JSON 解析失败: ' + e.message);
+    const lines = [`探针4 Syndication结构采样（Worker出口）指定用户=@${u}`];
+    // 轮换用户 + 随机查询串，错开 429 限流（不同 URL = 不同缓存键 + 不同时间线）
+    const candidates = [u, 'NASA', 'SpaceX', 'Veritasium', 'BBC', 'CNN', 'Tesla'].filter((v, i, a) => a.indexOf(v) === i);
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    let body = '', okUser = '', okStatus = 0;
+    for (let c = 0; c < candidates.length; c++) {
+      const who = candidates[c];
+      if (c > 0) await new Promise(r => setTimeout(r, 2500)); // 延时 2.5s 避开限流
+      const endpoint = 'https://syndication.twitter.com/srv/timeline-profile/screen-name/' + who
+        + '?probe=' + Date.now() + '_' + c; // 随机串绕过 CDN 缓存
+      try {
+        const res = await fetch(endpoint, {
+          headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' },
+          signal: AbortSignal.timeout(15000),
+        });
+        lines.push(`尝试 @${who}: HTTP ${res.status}`);
+        if (res.status === 200) {
+          const b = await res.text();
+          if (b.includes('__NEXT_DATA__')) {
+            body = b; okUser = who; okStatus = res.status;
+            lines.push(`  ✓ 命中 __NEXT_DATA__，大小 ${b.length}，采用该用户采样`);
+            break;
+          } else {
+            lines.push(`  无 __NEXT_DATA__，片段: ${b.slice(0, 80).replace(/\s+/g, ' ')}`);
+          }
         }
-        if (data) {
-          const pp = data?.props?.pageProps;
-          lines.push('顶层 keys: ' + Object.keys(data).join(','));
-          lines.push('props.pageProps keys: ' + (pp ? Object.keys(pp).join(',') : '(无)'));
-          const entries = pp?.timeline?.entries;
-          lines.push('timeline.entries 存在: ' + !!entries + ' 长度: ' + (Array.isArray(entries) ? entries.length : '非数组'));
-          lines.push('contextProvider.hasResults: ' + String(pp?.contextProvider?.hasResults));
-          if (Array.isArray(entries) && entries.length) {
-            for (let i = 0; i < Math.min(2, entries.length); i++) {
-              const e = entries[i];
-              const t = e?.content?.tweet;
-              lines.push(`--- entry[${i}] keys: ${Object.keys(e || {}).join(',')} | content.tweet存在: ${!!t}`);
-              if (t) {
-                lines.push(`  tweet keys: ${Object.keys(t).join(',')}`);
-                lines.push(`  text: ${String(t.text || '').slice(0, 60)}`);
-                lines.push(`  created_at: ${t.created_at}`);
-                lines.push(`  conversation_id_str: ${t.conversation_id_str}`);
-                const media = t?.entities?.media;
-                lines.push(`  entities.media 存在: ${!!media} 长度: ${Array.isArray(media) ? media.length : '非数组'}`);
-                if (Array.isArray(media)) {
-                  for (let j = 0; j < Math.min(3, media.length); j++) {
-                    const mm = media[j];
-                    lines.push(`    media[${j}] type=${mm.type} media_url=${String(mm.media_url_https || '').slice(0, 70)}`);
-                    const vv = mm?.video_info?.variants;
-                    if (Array.isArray(vv)) {
-                      const mp4s = vv.filter(v => String(v.url || '').includes('.mp4'));
-                      lines.push(`      video_info.variants 数=${vv.length} 其中mp4=${mp4s.length}`);
-                      if (mp4s.length) lines.push(`      首个mp4: ${mp4s[0].url}`);
-                    }
+      } catch (e) {
+        lines.push(`  抓取失败: ${e && e.message ? e.message : String(e)}`);
+      }
+    }
+    if (!body) {
+      lines.push('', '所有候选均被限流/无数据。建议隔 10 分钟再试，或改用 probe=3 已确认的数据判断。');
+      return new Response(lines.join('\n'), {
+        status: 200,
+        headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+      });
+    }
+    lines.push('', `=== @${okUser} 结构采样 (HTTP ${okStatus}) ===`);
+    const m = body.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/)
+           || body.match(/__NEXT_DATA__[\s\S]*?<script[^>]*>([\s\S]*?)<\/script>/);
+    if (!m) {
+      lines.push('未找到可解析的 __NEXT_DATA__ 脚本块');
+    } else {
+      let data;
+      try {
+        data = JSON.parse(m[1].replace(/[\x00-\x1f]/g, ' '));
+        lines.push('JSON 解析成功');
+      } catch (e) {
+        lines.push('JSON 解析失败: ' + e.message);
+      }
+      if (data) {
+        const pp = data?.props?.pageProps;
+        lines.push('顶层 keys: ' + Object.keys(data).join(','));
+        lines.push('props.pageProps keys: ' + (pp ? Object.keys(pp).join(',') : '(无)'));
+        const entries = pp?.timeline?.entries;
+        lines.push('timeline.entries 存在: ' + !!entries + ' 长度: ' + (Array.isArray(entries) ? entries.length : '非数组'));
+        lines.push('contextProvider.hasResults: ' + String(pp?.contextProvider?.hasResults));
+        if (Array.isArray(entries) && entries.length) {
+          for (let i = 0; i < Math.min(2, entries.length); i++) {
+            const e = entries[i];
+            const t = e?.content?.tweet;
+            lines.push(`--- entry[${i}] keys: ${Object.keys(e || {}).join(',')} | content.tweet存在: ${!!t}`);
+            if (t) {
+              lines.push(`  tweet keys: ${Object.keys(t).join(',')}`);
+              lines.push(`  text: ${String(t.text || '').slice(0, 60)}`);
+              lines.push(`  created_at: ${t.created_at}`);
+              lines.push(`  conversation_id_str: ${t.conversation_id_str}`);
+              const media = t?.entities?.media;
+              lines.push(`  entities.media 存在: ${!!media} 长度: ${Array.isArray(media) ? media.length : '非数组'}`);
+              if (Array.isArray(media)) {
+                for (let j = 0; j < Math.min(3, media.length); j++) {
+                  const mm = media[j];
+                  lines.push(`    media[${j}] type=${mm.type} media_url=${String(mm.media_url_https || '').slice(0, 70)}`);
+                  const vv = mm?.video_info?.variants;
+                  if (Array.isArray(vv)) {
+                    const mp4s = vv.filter(v => String(v.url || '').includes('.mp4'));
+                    lines.push(`      video_info.variants 数=${vv.length} 其中mp4=${mp4s.length}`);
+                    if (mp4s.length) lines.push(`      首个mp4: ${mp4s[0].url}`);
                   }
                 }
               }
             }
           }
-          // 全文搜索 mp4 出现位置（判断是否集中在 entries 内）
-          lines.push('全文 video.twimg mp4 计数: ' + (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length);
         }
+        lines.push('全文 video.twimg mp4 计数: ' + (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length);
       }
-    } catch (e) {
-      lines.push('抓取失败: ' + (e && e.message ? e.message : String(e)));
     }
     return new Response(lines.join('\n'), {
       status: 200,
