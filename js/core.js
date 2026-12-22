@@ -43,8 +43,7 @@ const FORCE_PROXY_HOSTS = [
     "jhfduadgiyhas.com",
     "000355.xyz",
     "919129.xyz",
-    "2025pic.net",
-    "nicesss.com"
+    "2025pic.net"
 ];
 
 function normalizeUrl(rawUrl) {
@@ -484,10 +483,13 @@ function markCardRead(card){
 }
 
 function markReadByScroll(){
-    if(currentPage !== pageHome) return;
+    // 2026-12-22：主页 + 单源浏览都滚动标记已读；收藏/搜索界面不标记。
+    if(currentPage !== pageHome && currentPage !== pageSingle) return;
     const lineY = mainWrap.getBoundingClientRect().top + 56;
+    const box = currentPage === pageSingle ? articleBoxSingle : articleBox;
+    if(!box) return;
     let changed = false;
-    articleBox.querySelectorAll(".tweet-card").forEach(card=>{
+    box.querySelectorAll(".tweet-card").forEach(card=>{
         const link = card.dataset.link;
         if(!link || readLinkSet.has(link)) return;
         if(card.getBoundingClientRect().bottom < lineY){

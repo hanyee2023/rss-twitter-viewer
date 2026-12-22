@@ -360,7 +360,11 @@ function bindAllCardEvent(){
             entries.forEach(entry => {
                 if (!entry.isIntersecting) {
                     const card = entry.target;
-                    if(currentPage !== pageHome || !articleBox.contains(card)) return;
+                    // 2026-12-22：主页 + 单源浏览都滚动标记已读；收藏/搜索界面不标记。
+                    // 守卫精确到「当前页面 + 对应容器」，避免把隐藏容器的卡片误标记。
+                    const inHome = currentPage === pageHome && articleBox.contains(card);
+                    const inSingle = currentPage === pageSingle && articleBoxSingle.contains(card);
+                    if(!inHome && !inSingle) return;
                     if(card.getBoundingClientRect().bottom > 90) return;
                     const link = card.dataset.link;
                     if(!link) return;
@@ -369,11 +373,16 @@ function bindAllCardEvent(){
             });
         }, { rootMargin: "-90% 0px 0px 0px" });
     }
-    // 已读观察器只观察【主页容器】内的卡片：单源模式(articleBoxSingle)、收藏(favPanel)的卡片
-    // 完全不被 observe，从根本上保证「单源/收藏界面不标记已读」（readObserver 回调另有守卫双保险）。
+    // 2026-12-22：已读观察器同时观察【主页】与【单源】容器内的卡片。
+    // 收藏(favPanel) / 搜索(searchResultBox) 的卡片不被 observe，仍保持不标记已读。
     articleBox.querySelectorAll(".tweet-card").forEach(card => {
         readObserver.observe(card);
     });
+    if (articleBoxSingle) {
+        articleBoxSingle.querySelectorAll(".tweet-card").forEach(card => {
+            readObserver.observe(card);
+        });
+    }
 }
 
 let previewSwipeIndex = 0;
