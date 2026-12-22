@@ -1251,6 +1251,81 @@ export async function onRequest({ request, env }) {
   }
   // ─── 线上探针2结束 ────────────────────────────────────────────
 
+  // ─── 线上探针3：候选数据源对比（临时诊断，可删）────────────────
+  // 用法：/twitter-rss?probe=3&user=用户名
+  // 从 Worker 出口并发抓取 FxTwitter / finchview / Syndication 三类候选，
+  // 如实报告 HTTP 状态、是否验证墙、条目数、视频直链数。不读不写 KV、不影响主链。
+  if (url.searchParams.get('probe') === '3') {
+    const u = (url.searchParams.get('user') || 'NASA').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'NASA';
+    const targets = [
+      { name: 'FxTwitter media.xml', url: `https://fxtwitter.com/${u}/media.xml`, kind: 'rss' },
+      { name: 'FxTwitter feed.xml',  url: `https://fxtwitter.com/${u}/feed.xml`,  kind: 'rss' },
+      { name: 'fixupx media.xml',    url: `https://fixupx.com/${u}/media.xml`,    kind: 'rss' },
+      { name: 'finchview 主页',       url: `https://finchview.com/${u}`,           kind: 'html' },
+      { name: 'finchview /rss',      url: `https://finchview.com/${u}/rss`,       kind: 'rss' },
+      { name: 'Syndication 时间线',   url: `https://syndication.twitter.com/srv/timeline-profile/screen-name/${u}`, kind: 'html' },
+      { name: 'snaplytics viewer页',  url: `https://snaplytics.io/twitter-viewer/zh/`, kind: 'html' },
+      { name: 'snaplytics API(无token)', url: `https://twittermedia.b-cdn.net/viewer/?username=${u}&type=profile`, kind: 'json' },
+    ];
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    const results = await Promise.all(targets.map(async (t) => {
+      const row = { name: t.name, http: 0, size: 0, wall: false, isRss: false, items: 0, mp4: 0, nextData: 0, latest: '', note: '' };
+      try {
+        const res = await fetch(t.url, {
+          headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9', 'Accept': 'text/html,application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8' },
+          signal: AbortSignal.timeout(12000),
+          redirect: 'follow',
+        });
+        row.http = res.status;
+        const body = await res.text();
+        row.size = body.length;
+        row.wall = /just a moment|quick check|challenge-platform|making sure you|cf-challenge|verify you are human|checking your browser|anubis|proof of work|attention required/i.test(body);
+        row.isRss = body.includes('<rss') && body.includes('<item>');
+        row.items = (body.match(/<item>/g) || []).length;
+        row.mp4 = (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length;
+        row.nextData = (body.match(/__NEXT_DATA__/g) || []).length;
+        const ds = body.match(/<pubDate>([^<]*)<\/pubDate>/g) || [];
+        if (ds.length) {
+          const ts = ds.map(d => Date.parse(d.replace(/<[^>]+>/g, '').trim())).filter(x => !isNaN(x));
+          if (ts.length) {
+            const h = Math.round((Date.now() - Math.max(...ts)) / 3600000);
+            row.latest = h < 720 ? h + 'h' : Math.round(h / 24) + 'd';
+          }
+        }
+        if (row.wall) row.note = '验证墙/人机验证';
+        else if (row.http !== 200) row.note = '不可达/被拒';
+        else if (row.isRss && row.mp4 > 0) row.note = '★RSS可用·带视频直链';
+        else if (row.isRss && row.items > 0) row.note = 'RSS可用·无视频直链';
+        else if (row.nextData > 0 && row.mp4 > 0) row.note = '★NEXT_DATA带视频';
+        else if (row.nextData > 0) row.note = 'NEXT_DATA有数据·无视频';
+        else row.note = '可达·无有效内容';
+      } catch (e) {
+        row.note = '抓取失败: ' + (e && e.message ? e.message : String(e));
+      }
+      return row;
+    }));
+    const lines = [
+      `探针3 候选源对比（Worker出口）用户=@${u} 时间=${new Date().toISOString()}`,
+      '',
+      '名称'.padEnd(24) + 'HTTP'.padEnd(7) + '大小'.padEnd(9) + '墙'.padEnd(4) + 'RSS'.padEnd(5) + '条目'.padEnd(6) + 'mp4'.padEnd(6) + 'NEXT'.padEnd(6) + '最新'.padEnd(6) + '结论',
+      '-'.repeat(110),
+    ];
+    for (const r of results) {
+      lines.push(
+        r.name.padEnd(24) + String(r.http).padEnd(7) + String(r.size).padEnd(9) +
+        (r.wall ? '是' : '否').padEnd(4) + (r.isRss ? '是' : '否').padEnd(5) +
+        String(r.items).padEnd(6) + String(r.mp4).padEnd(6) + String(r.nextData).padEnd(6) +
+        r.latest.padEnd(6) + r.note
+      );
+    }
+    lines.push('', '说明：mp4=视频直链数；条目=RSS item数；NEXT=__NEXT_DATA__命中；★=可作为视频源');
+    return new Response(lines.join('\n'), {
+      status: 200,
+      headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    });
+  }
+  // ─── 线上探针3结束 ────────────────────────────────────────────
+
   // ─── 线上探针结束 ──────────────────────────────────────────────
 
   // 2026-12-17：/reposts 后缀订阅——user 参数形如「用户名/reposts」时只抓转推 tab。
