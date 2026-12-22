@@ -10,49 +10,43 @@
 const DEFAULT_MAX_ITEMS = 30;   // 每源每次返回上限：50→30，降低回源解析 CPU（仍保留约 3 天/源 @10条）
 const ABSOLUTE_MAX_ITEMS = 50;  // ?max= 硬上限：100→50，与默认值对齐，避免单请求解析量过大
 
-// ── 数据源优先级（2026-12-17 三改造：只保留 Nitter HTML + Syndication，移除 xcopy.uk RSS）──
-// A. xitter.cf HTML（NITTER_INSTANCES 首位）：主力。HTML 仅 90KB，
-//    标准 Nitter 结构，视频为 <video><source src=mp4> 直链（21 条推文含 15 个 mp4，非封面），
-//    一次抓全 文字+图片+视频，根治「视频只有预览图不加载」。
-// B. Nitter 其他独立实例（nitter.space / nitter.ip6arpa.uk / nitter.catsarch.com）：HTML 回退。
-// C. Syndication API：官方后端补充
-// D. KV 归档：历史兜底
-// 说明：xcopy.uk RSS 已移除（视频直链仅 4/117，且数据旧，无用）。
-//   注意：xitter.cf / nitter.cf / nitter.gq / xitter.gq / teapaw* 为同源镜像（HTML/RSS 字节级一致），
-//   只能算一个源，不能当多点冗余；真正的独立备份是 nitter.space 等独立实例与 Syndication。
+// ── 数据源优先级（2026-12-22 四改造：按 HTML 结构分两组，取消 Syndication，加 FxTwitter RSS 兜底）──
+// 关键：两类 Nitter 实例的 HTML 结构不同，必须分开处理，不能混在一个列表里回退：
+//   A组 XITTER_INSTANCES（xitter.cf 系）：和官方 X 一样，推文(TWEETS)与转推(REPOSTS)分两个 tab。
+//      - 普通订阅 → /用户名          （纯本人推文）
+//      - reposts 订阅 → /用户名/reposts（纯转推）——只有这组支持 /reposts 路径。
+//      同源镜像（xitter.cf/nitter.cf/nitter.gq/xitter.gq/teapaw*）字节级一致，只能算一个源，
+//      放 2 个域名仅为「单域名被封时的轮换」，服务整体挂了一起挂，不提供真正冗余。
+//   B组 NITTER_MERGED_INSTANCES（独立 Nitter）：推文+转推合并展示，无 /reposts 路径。
+//      - 只用于普通订阅；reposts 订阅绝不走这组（会 404）。
+//      与 xitter.cf 系是真正独立的后端，是 xitter.cf 挂掉时的有效备份。
+// 主链（普通订阅）：XITTER_INSTANCES → NITTER_MERGED_INSTANCES → FxTwitter RSS(fixupx) → KV 归档
+// 主链（reposts）：XITTER_INSTANCES → KV 归档（绝不碰合并源/FxTwitter，避免语义串味）
+// 说明：Syndication 已取消（429 限流 + 视频藏在 card 字段解析器取不到）；xcopy.uk RSS 已移除。
 // 稳定性原则：单源单次只打 1 个实例（成功即返回）、新鲜度只标注不重试、归档仅新条目才写，
 //   把 KV 写入压到额度安全区，追求长期稳定运行。
-//
-// Nitter 实例列表（按优先级排序，2026-12-15 全量实测复核）
-// 验证方法：WebFetch 独立出口 + 沙箱 curl 直连，两个不同账号（BBCBreaking / OpenAI）交叉测试，
-//   以「能否真实返回新鲜推文时间线」为唯一标准（状态页健康度仅供参考，大量高健康度实例实为验证墙）。
-// 本轮实测（2026-12-15）：
-//   ✅ 可用（返回完整、新鲜时间线，标准 nitter 结构，解析器兼容）：
-//     nitter.space / xcopy.uk / nitter.ip6arpa.uk / nitter.catsarch.com
-//   ❌ 已失效（Cloudflare/Gandalf/Anubis/dogcaptcha/Aragorn 验证墙，或 fetch failed、520、限流）：
-//     nitter.cf、nitterts.pages.dev、nitter.netbub.com、nitter.meowing.monster、xitter.cf、
-//     xcancel.com、asia.aguea.com、nitter.r4fo.com、nitter.mizuki.st、nitter.click、
-//     shitter.privacy2026.st、nitter.mie.foundation、nitter.tiekoetter.com、nitter.femboy.delivery、
-//     nitter.privacyredirect.com
-// 说明：fetchFromNitter 只尝试前 3 个（控制回源 CPU），故把最稳的 3 个前置；其余可用实例作回退储备。
-//   xcopy.uk 是本轮唯一沙箱 curl 也能直连的实例（1.4s），对数据中心 IP 友好，抗封锁能力最强。
-const NITTER_INSTANCES = [
-  'https://xitter.cf',                // 首选（2026-12-17 置顶）：HTML 仅 90KB（轻量），
-                                      //   标准 Nitter 结构：21 条 timeline-item，15 个 <video><source src=mp4> 直链，
-                                      //   图片/封面为 pbs.twimg 直链、头像齐全。根治「视频只有预览图」。
-                                      //   注：与 nitter.cf/nitter.gq/xitter.gq/teapaw* 同源（字节级一致），算一个源。
-  'https://nitter.space',             // 独立源：两账号两轮均返回完整新鲜时间线，标准结构、路径已兼容
-  'https://nitter.ip6arpa.uk',        // 独立源：实测返回完整新鲜时间线（d420 中国节点，但状态页标记异常，以实测为准）
-  'https://nitter.catsarch.com',      // 独立源回退：d420 显示 75% 健康，实测返回新鲜时间线，标准 shitter fork 结构
-  'https://xcopy.uk',                 // HTML 储备（405KB、94 个 mp4）；仅作 nitter 实例回退，不再走 RSS
-  // —— 以下为曾验证可用但本轮失效/受限的实例，保留仅作未来恢复储备 ——
-  'https://nitterts.pages.dev',       // 本轮 fetch failed（上轮可用），恢复后再启用
-  'https://nitter.cf',                // 与 xitter.cf 同源镜像（同源，无额外冗余）
-  'https://xcancel.com',              // 本轮 fetch failed
-  'https://asia.aguea.com',           // 本轮 Anubis PoW 验证页
+
+// A组：xitter.cf 同源系（分 TWEETS/REPOSTS，支持 /reposts），2 个域名轮换抗单域名封锁
+const XITTER_INSTANCES = [
+  'https://xitter.cf',                // 首选：标准 Nitter 结构，<video><source src=mp4> 直链，头像齐全
+  'https://nitter.cf',                // 同源镜像：xitter.cf 单域名被封时轮换（同源，服务挂则一起挂）
 ];
 
-// 数据源：xitter.cf HTML（主力，带全视频）→ Nitter 其他实例 HTML → Syndication API → KV 归档。
+// B组：独立 Nitter（TWEETS 合并，无 /reposts），与 xitter.cf 系是真正独立后端
+const NITTER_MERGED_INSTANCES = [
+  'https://nitter.ip6arpa.uk',        // 独立源：实测 200、9 mp4、21+ 条时间线
+  'https://xcopy.uk',                 // 独立源：实测 200、9 mp4、时间线完整（HTML 405KB 较重）
+  'https://nitter.space',             // 独立源：探针5 曾 403，作末位储备
+];
+
+// FxTwitter RSS 兜底（普通订阅专用）：标准 RSS + mp4 直链，前端 parseRSS 已兼容。
+// fixupx.com 是 fxtwitter.com 的镜像，探针5 显示主域名 404 时镜像 200，故两者都列、轮换重试。
+const FXTWITTER_RSS_INSTANCES = [
+  'https://fxtwitter.com',
+  'https://fixupx.com',
+];
+
+// 数据源：xitter.cf 系(分tab) → 独立 Nitter(合并) → FxTwitter RSS → KV 归档。reposts 只走 xitter.cf 系。
 
 const SYNDICATION_BASE = 'https://syndication.twitter.com/srv/timeline-profile/screen-name/';
 
@@ -344,17 +338,13 @@ function extractLatestItemTime(items) {
 async function fetchFromNitter(username, maxItems, diag = [], isReposts = false) {
   const hostOf = (b) => b.replace('https://', '');
   const now = Date.now();
-  // 2026-12-17：/reposts 后缀订阅——只抓转推 tab。
-  // 仅当订阅地址 user 参数带 /reposts 后缀时 isReposts=true，抓取路径加 /reposts；
-  // 普通订阅不加后缀，走原逻辑（默认时间线），互不影响。
+  // 2026-12-22：按 HTML 结构分两组（两类 Nitter 结构不同，不能混用）：
+  //   - reposts 订阅：只有 xitter.cf 系有 /reposts 路径，其他独立 Nitter 访问会 404，故只试 A 组。
+  //   - 普通订阅：先 A 组（纯本人推文），全挂再 B 组独立 Nitter（推文+转推合并）兜底。
+  // 稳定优先：首个成功实例即返回；新鲜度只标注不重试，控制 CPU。
   const timelinePath = isReposts ? '/reposts' : '';
-  // 稳定优先：新鲜度只做标注、不换实例重试。
-  // 旧版「数据旧就继续试下一个实例」会为一个源连打 4 个实例，放大 CPU 与上游账号池压力，
-  // 与「长期稳定不超限」目标冲突。现在首个成功实例即返回；若数据陈旧仅在 description 标注。
-  // 限制实例尝试数：回源 CPU 峰值主要来自失败/超时后的反复解析。
-  // 2026-12-15 起试前 4 个（均为实测可用实例），失效实例已移出前 4，不参与重试。
-  // 首个「新鲜」实例成功即 return，正常场景 CPU 与原来持平；仅遇到旧快照/大面积失效时才顺延回退。
-  for (const base of NITTER_INSTANCES.slice(0, 4)) {
+  const instances = isReposts ? XITTER_INSTANCES : [...XITTER_INSTANCES, ...NITTER_MERGED_INSTANCES];
+  for (const base of instances) {
     try {
       const res = await fetch(base + '/' + username + timelinePath, {
         headers: {
@@ -855,7 +845,68 @@ function parseNitterDate(dateStr) {
   return now.toUTCString();
 }
 
-// ─── 方案 B：Syndication API（最终回退）────────────────────────
+// ─── 方案 C：FxTwitter RSS 兜底（普通订阅专用，2026-12-22 新增）────────────
+// FxTwitter 的 /用户名/media.xml 是标准 RSS，<enclosure url="...mp4" type="video/mp4">，
+// 前端 parseRSS 用裸 URL 正则即可取到 mp4（已验证兼容），无需改前端。
+// 只含本人原创的含媒体推文（无转推、无纯文字），故仅作普通订阅兜底，reposts 绝不走这里。
+// 主域名 fxtwitter.com 与镜像 fixupx.com 同后端，探针显示主域名偶发 404、镜像可通，故轮换重试。
+async function fetchFromFxTwitterRss(username, maxItems, diag = []) {
+  for (const base of FXTWITTER_RSS_INSTANCES) {
+    try {
+      const res = await fetch(base + '/' + username + '/media.xml', {
+        headers: {
+          'User-Agent': FETCH_UA,
+          'Accept': 'application/rss+xml, application/xml, text/xml',
+        },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT),
+        redirect: 'follow',
+      });
+      if (!res.ok) {
+        diag.push(`${base.replace('https://', '')}/rss: HTTP ${res.status}`);
+        continue;
+      }
+      const xml = await res.text();
+      if (!xml.includes('<rss') || !xml.includes('<item>')) {
+        diag.push(`${base.replace('https://', '')}/rss: 非RSS内容`);
+        continue;
+      }
+      const items = xml.match(/<item>[\s\S]*?<\/item>/g) || [];
+      if (items.length === 0) {
+        diag.push(`${base.replace('https://', '')}/rss: 无条目`);
+        continue;
+      }
+      // 归一链接：FxTwitter 的 <link> 可能是 fxtwitter/fixupx 域名，还原为 x.com
+      const normalized = items.slice(0, maxItems).map(it => {
+        let x = it;
+        x = x.replace(/(<link>)https?:\/\/[^/]+\//g, '$1https://x.com/');
+        x = x.replace(/(href="https?:\/\/)(fxtwitter|fixupx)\.com\//g, '$1x.com/');
+        return x;
+      });
+      const avatarUrl = extractRssAvatar(xml);
+      const rss =
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<rss version="2.0">\n' +
+        '<channel>\n' +
+        '<title>@' + escapeXml(username) + ' / Twitter</title>\n' +
+        '<link>https://x.com/' + escapeXml(username) + '</link>\n' +
+        '<description>Twitter 时间线 - @' + escapeXml(username) + '（via FxTwitter RSS）</description>\n' +
+        '<language>zh-CN</language>\n' +
+        buildChannelImage(username, avatarUrl) +
+        '<lastBuildDate>' + new Date().toUTCString() + '</lastBuildDate>\n' +
+        normalized.join('\n') + '\n' +
+        '</channel>\n' +
+        '</rss>';
+      return rss;
+    } catch (e) {
+      diag.push(`FxTwitter/rss: ${e && e.message ? e.message : 'fetch失败'}`);
+      continue;
+    }
+  }
+  return null;
+}
+
+
+// ─── 方案 B：Syndication API（已停用，保留函数体仅作历史参考，主链不再调用）────────────────────────
 async function fetchFromSyndication(username, maxItems) {
   try {
     const res = await fetch(SYNDICATION_BASE + username, {
@@ -1251,301 +1302,6 @@ export async function onRequest({ request, env }) {
   }
   // ─── 线上探针2结束 ────────────────────────────────────────────
 
-  // ─── 线上探针3：候选数据源对比（临时诊断，可删）────────────────
-  // 用法：/twitter-rss?probe=3&user=用户名
-  // 从 Worker 出口并发抓取 FxTwitter / finchview / Syndication 三类候选，
-  // 如实报告 HTTP 状态、是否验证墙、条目数、视频直链数。不读不写 KV、不影响主链。
-  if (url.searchParams.get('probe') === '3') {
-    const u = (url.searchParams.get('user') || 'NASA').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'NASA';
-    const targets = [
-      { name: 'FxTwitter media.xml', url: `https://fxtwitter.com/${u}/media.xml`, kind: 'rss' },
-      { name: 'FxTwitter feed.xml',  url: `https://fxtwitter.com/${u}/feed.xml`,  kind: 'rss' },
-      { name: 'fixupx media.xml',    url: `https://fixupx.com/${u}/media.xml`,    kind: 'rss' },
-      { name: 'finchview 主页',       url: `https://finchview.com/${u}`,           kind: 'html' },
-      { name: 'finchview /rss',      url: `https://finchview.com/${u}/rss`,       kind: 'rss' },
-      { name: 'Syndication 时间线',   url: `https://syndication.twitter.com/srv/timeline-profile/screen-name/${u}`, kind: 'html' },
-      { name: 'snaplytics viewer页',  url: `https://snaplytics.io/twitter-viewer/zh/`, kind: 'html' },
-      { name: 'snaplytics API(无token)', url: `https://twittermedia.b-cdn.net/viewer/?username=${u}&type=profile`, kind: 'json' },
-    ];
-    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-    const results = await Promise.all(targets.map(async (t) => {
-      const row = { name: t.name, http: 0, size: 0, wall: false, isRss: false, items: 0, mp4: 0, nextData: 0, latest: '', note: '' };
-      try {
-        const res = await fetch(t.url, {
-          headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9', 'Accept': 'text/html,application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8' },
-          signal: AbortSignal.timeout(12000),
-          redirect: 'follow',
-        });
-        row.http = res.status;
-        const body = await res.text();
-        row.size = body.length;
-        row.wall = /just a moment|quick check|challenge-platform|making sure you|cf-challenge|verify you are human|checking your browser|anubis|proof of work|attention required/i.test(body);
-        row.isRss = body.includes('<rss') && body.includes('<item>');
-        row.items = (body.match(/<item>/g) || []).length;
-        row.mp4 = (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length;
-        row.nextData = (body.match(/__NEXT_DATA__/g) || []).length;
-        const ds = body.match(/<pubDate>([^<]*)<\/pubDate>/g) || [];
-        if (ds.length) {
-          const ts = ds.map(d => Date.parse(d.replace(/<[^>]+>/g, '').trim())).filter(x => !isNaN(x));
-          if (ts.length) {
-            const h = Math.round((Date.now() - Math.max(...ts)) / 3600000);
-            row.latest = h < 720 ? h + 'h' : Math.round(h / 24) + 'd';
-          }
-        }
-        if (row.wall) row.note = '验证墙/人机验证';
-        else if (row.http !== 200) row.note = '不可达/被拒';
-        else if (row.isRss && row.mp4 > 0) row.note = '★RSS可用·带视频直链';
-        else if (row.isRss && row.items > 0) row.note = 'RSS可用·无视频直链';
-        else if (row.nextData > 0 && row.mp4 > 0) row.note = '★NEXT_DATA带视频';
-        else if (row.nextData > 0) row.note = 'NEXT_DATA有数据·无视频';
-        else row.note = '可达·无有效内容';
-      } catch (e) {
-        row.note = '抓取失败: ' + (e && e.message ? e.message : String(e));
-      }
-      return row;
-    }));
-    const lines = [
-      `探针3 候选源对比（Worker出口）用户=@${u} 时间=${new Date().toISOString()}`,
-      '',
-      '名称'.padEnd(24) + 'HTTP'.padEnd(7) + '大小'.padEnd(9) + '墙'.padEnd(4) + 'RSS'.padEnd(5) + '条目'.padEnd(6) + 'mp4'.padEnd(6) + 'NEXT'.padEnd(6) + '最新'.padEnd(6) + '结论',
-      '-'.repeat(110),
-    ];
-    for (const r of results) {
-      lines.push(
-        r.name.padEnd(24) + String(r.http).padEnd(7) + String(r.size).padEnd(9) +
-        (r.wall ? '是' : '否').padEnd(4) + (r.isRss ? '是' : '否').padEnd(5) +
-        String(r.items).padEnd(6) + String(r.mp4).padEnd(6) + String(r.nextData).padEnd(6) +
-        r.latest.padEnd(6) + r.note
-      );
-    }
-    lines.push('', '说明：mp4=视频直链数；条目=RSS item数；NEXT=__NEXT_DATA__命中；★=可作为视频源');
-    return new Response(lines.join('\n'), {
-      status: 200,
-      headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
-    });
-  }
-  // ─── 线上探针3结束 ────────────────────────────────────────────
-
-  // ─── 线上探针4：Syndication 结构采样（临时诊断，可删）──────────
-  // 用法：/twitter-rss?probe=4&user=NASA
-  // dump Syndication 页面 __NEXT_DATA__ 的 JSON 结构路径，确认现有解析器
-  // 的取值路径（props.pageProps.timeline.entries → tweet.entities.media → video_info.variants）
-  // 能否命中。只读，不读写 KV、不影响主链。
-  if (url.searchParams.get('probe') === '4') {
-    const u = (url.searchParams.get('user') || 'NASA').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'NASA';
-    const lines = [`探针4 Syndication结构采样（Worker出口）指定用户=@${u}`];
-    // 轮换用户 + 随机查询串，错开 429 限流（不同 URL = 不同缓存键 + 不同时间线）
-    const candidates = [u, 'NASA', 'SpaceX', 'Veritasium', 'BBC', 'CNN', 'Tesla'].filter((v, i, a) => a.indexOf(v) === i);
-    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-    let body = '', okUser = '', okStatus = 0;
-    for (let c = 0; c < candidates.length; c++) {
-      const who = candidates[c];
-      if (c > 0) await new Promise(r => setTimeout(r, 2500)); // 延时 2.5s 避开限流
-      const endpoint = 'https://syndication.twitter.com/srv/timeline-profile/screen-name/' + who
-        + '?probe=' + Date.now() + '_' + c; // 随机串绕过 CDN 缓存
-      try {
-        const res = await fetch(endpoint, {
-          headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' },
-          signal: AbortSignal.timeout(15000),
-        });
-        lines.push(`尝试 @${who}: HTTP ${res.status}`);
-        if (res.status === 200) {
-          const b = await res.text();
-          if (b.includes('__NEXT_DATA__')) {
-            body = b; okUser = who; okStatus = res.status;
-            lines.push(`  ✓ 命中 __NEXT_DATA__，大小 ${b.length}，采用该用户采样`);
-            break;
-          } else {
-            lines.push(`  无 __NEXT_DATA__，片段: ${b.slice(0, 80).replace(/\s+/g, ' ')}`);
-          }
-        }
-      } catch (e) {
-        lines.push(`  抓取失败: ${e && e.message ? e.message : String(e)}`);
-      }
-    }
-    if (!body) {
-      lines.push('', '所有候选均被限流/无数据。建议隔 10 分钟再试，或改用 probe=3 已确认的数据判断。');
-      return new Response(lines.join('\n'), {
-        status: 200,
-        headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
-      });
-    }
-    lines.push('', `=== @${okUser} 结构采样 (HTTP ${okStatus}) ===`);
-    const m = body.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/)
-           || body.match(/__NEXT_DATA__[\s\S]*?<script[^>]*>([\s\S]*?)<\/script>/);
-    if (!m) {
-      lines.push('未找到可解析的 __NEXT_DATA__ 脚本块');
-    } else {
-      let data;
-      try {
-        data = JSON.parse(m[1].replace(/[\x00-\x1f]/g, ' '));
-        lines.push('JSON 解析成功');
-      } catch (e) {
-        lines.push('JSON 解析失败: ' + e.message);
-      }
-      if (data) {
-        const pp = data?.props?.pageProps;
-        lines.push('顶层 keys: ' + Object.keys(data).join(','));
-        lines.push('props.pageProps keys: ' + (pp ? Object.keys(pp).join(',') : '(无)'));
-        const entries = pp?.timeline?.entries;
-        lines.push('timeline.entries 存在: ' + !!entries + ' 长度: ' + (Array.isArray(entries) ? entries.length : '非数组'));
-        lines.push('contextProvider.hasResults: ' + String(pp?.contextProvider?.hasResults));
-        if (Array.isArray(entries) && entries.length) {
-          for (let i = 0; i < Math.min(2, entries.length); i++) {
-            const e = entries[i];
-            const t = e?.content?.tweet;
-            lines.push(`--- entry[${i}] keys: ${Object.keys(e || {}).join(',')} | content.tweet存在: ${!!t}`);
-            if (t) {
-              lines.push(`  tweet keys: ${Object.keys(t).join(',')}`);
-              lines.push(`  text: ${String(t.text || '').slice(0, 60)}`);
-              lines.push(`  created_at: ${t.created_at}`);
-              lines.push(`  conversation_id_str: ${t.conversation_id_str}`);
-              const media = t?.entities?.media;
-              lines.push(`  entities.media 存在: ${!!media} 长度: ${Array.isArray(media) ? media.length : '非数组'}`);
-              if (Array.isArray(media)) {
-                for (let j = 0; j < Math.min(3, media.length); j++) {
-                  const mm = media[j];
-                  lines.push(`    media[${j}] type=${mm.type} media_url=${String(mm.media_url_https || '').slice(0, 70)}`);
-                  const vv = mm?.video_info?.variants;
-                  if (Array.isArray(vv)) {
-                    const mp4s = vv.filter(v => String(v.url || '').includes('.mp4'));
-                    lines.push(`      video_info.variants 数=${vv.length} 其中mp4=${mp4s.length}`);
-                    if (mp4s.length) lines.push(`      首个mp4: ${mp4s[0].url}`);
-                  }
-                }
-              }
-            }
-          }
-        }
-        lines.push('全文 video.twimg mp4 计数: ' + (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length);
-      }
-    }
-    return new Response(lines.join('\n'), {
-      status: 200,
-      headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
-    });
-  }
-  // ─── 线上探针4结束 ────────────────────────────────────────────
-
-  // ─── 线上探针5：全源总览（只读诊断，可删）─────────────────────
-  // 用法：/twitter-rss?probe=5&user=用户名
-  // 把所有讨论过的源放在一张表里，从 Worker 出口同一时点横向对比。
-  // 涵盖：Nitter HTML（主链首位+独立源+同源镜像）、各家 RSS、Syndication、
-  // finchview、snaplytics。不读不写 KV、不影响主链。
-  if (url.searchParams.get('probe') === '5') {
-    const u = (url.searchParams.get('user') || 'NASA').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'NASA';
-    const targets = [
-      // ── Nitter HTML：主链 + 独立源 ──
-      { name: 'xitter.cf HTML',        url: `https://xitter.cf/${u}`,                kind: 'html' },
-      { name: 'nitter.space HTML',     url: `https://nitter.space/${u}`,             kind: 'html' },
-      { name: 'nitter.ip6arpa HTML',   url: `https://nitter.ip6arpa.uk/${u}`,        kind: 'html' },
-      { name: 'nitter.catsarch HTML',  url: `https://nitter.catsarch.com/${u}`,      kind: 'html' },
-      { name: 'xcopy.uk HTML',         url: `https://xcopy.uk/${u}`,                 kind: 'html' },
-      // ── Nitter HTML：同源镜像（与 xitter.cf 同源，验证是否仍一致）──
-      { name: 'nitter.cf HTML',        url: `https://nitter.cf/${u}`,                kind: 'html' },
-      { name: 'nitter.gq HTML',        url: `https://nitter.gq/${u}`,                kind: 'html' },
-      { name: 'xitter.gq HTML',        url: `https://xitter.gq/${u}`,                kind: 'html' },
-      { name: 'teapaw.org HTML',       url: `https://teapaw.org/${u}`,               kind: 'html' },
-      { name: 'teapawt.net HTML',      url: `https://teapawt.net/${u}`,              kind: 'html' },
-      { name: 'teapawt.org HTML',      url: `https://teapawt.org/${u}`,              kind: 'html' },
-      // ── RSS 系 ──
-      { name: 'FxTwitter media.xml',   url: `https://fxtwitter.com/${u}/media.xml`,  kind: 'rss' },
-      { name: 'FxTwitter feed.xml',    url: `https://fxtwitter.com/${u}/feed.xml`,   kind: 'rss' },
-      { name: 'fixupx media.xml',      url: `https://fixupx.com/${u}/media.xml`,     kind: 'rss' },
-      { name: 'xcopy.uk RSS',          url: `https://xcopy.uk/${u}/rss`,             kind: 'rss' },
-      // ── 其他候选 ──
-      { name: 'Syndication 时间线',     url: `https://syndication.twitter.com/srv/timeline-profile/screen-name/${u}`, kind: 'html' },
-      { name: 'finchview 主页',         url: `https://finchview.com/${u}`,           kind: 'html' },
-      { name: 'finchview /rss',        url: `https://finchview.com/${u}/rss`,        kind: 'rss' },
-      { name: 'snaplytics viewer页',    url: `https://snaplytics.io/twitter-viewer/zh/`, kind: 'html' },
-      { name: 'snaplytics API',        url: `https://twittermedia.b-cdn.net/viewer/?username=${u}&type=profile`, kind: 'json' },
-    ];
-    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-
-    // 从响应体里提取最新条目的时间戳：RSS pubDate / Nitter title 属性 / Syndication created_at
-    const latestTsOf = (body) => {
-      let best = 0;
-      const consider = (raw) => {
-        const t = Date.parse(String(raw || '').trim());
-        // 只认 2020 年之后、且不晚于当前时间+1天的时间，避免误判
-        if (!isNaN(t) && t > 1577836800000 && t < Date.now() + 86400000 && t > best) best = t;
-      };
-      for (const d of (body.match(/<pubDate>([^<]*)<\/pubDate>/g) || [])) consider(d.replace(/<[^>]+>/g, ''));
-      for (const d of (body.match(/title="([^"]{10,45})"/g) || [])) consider(d.slice(7, -1));
-      for (const d of (body.match(/"created_at":"([^"]{10,45})"/g) || [])) consider(d.slice(13, -1));
-      return best;
-    };
-
-    // 并发探测，和 probe1 一样 20 个目标
-    const results = await Promise.all(targets.map(async (t) => {
-      const row = { name: t.name, http: 0, size: 0, wall: false, isRss: false, items: 0, mp4: 0, altVideo: 0, timeline: 0, nextData: 0, latest: '', note: '' };
-      try {
-        const res = await fetch(t.url, {
-          headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9', 'Accept': 'text/html,application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8' },
-          signal: AbortSignal.timeout(12000),
-          redirect: 'follow',
-        });
-        row.http = res.status;
-        const body = await res.text();
-        row.size = body.length;
-        row.wall = /just a moment|quick check|challenge-platform|making sure you|cf-challenge|verify you are human|checking your browser|anubis|proof of work|attention required|rate limit exceeded/i.test(body);
-        row.isRss = body.includes('<rss') && body.includes('<item>');
-        row.items = (body.match(/<item>/g) || []).length;
-        row.mp4 = (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length;
-        row.altVideo = (body.match(/alt="Video"/g) || []).length;
-        row.timeline = (body.match(/timeline-item|tweet-content|tweet-header|class="tweet"|class="tweet /g) || []).length;
-        row.nextData = (body.match(/__NEXT_DATA__/g) || []).length;
-        const ts = latestTsOf(body);
-        if (ts) {
-          const h = Math.round((Date.now() - ts) / 3600000);
-          row.latest = h < 720 ? h + 'h' : Math.round(h / 24) + 'd';
-        }
-        if (row.wall) row.note = '验证墙/限流(429)';
-        else if (row.http !== 200) row.note = '不可达/被拒';
-        else if (row.isRss && row.mp4 > 0) row.note = '★RSS可用·带视频直链';
-        else if (row.isRss && row.items > 0) row.note = 'RSS可用·无视频直链';
-        else if (row.timeline > 0 && row.mp4 > 0) row.note = '★HTML可用·有用户·带视频';
-        else if (row.timeline > 0) row.note = 'HTML有用户·无视频标记';
-        else if (row.mp4 > 0) row.note = '带视频·无时间线';
-        else if (row.nextData > 0) row.note = 'NEXT_DATA·视频字段不兼容';
-        else row.note = '可达·无有效内容';
-      } catch (e) {
-        row.note = '抓取失败: ' + (e && e.message ? e.message : String(e));
-      }
-      return row;
-    }));
-
-    const lines = [
-      `探针5 全源总览（Worker出口）用户=@${u} 时间=${new Date().toISOString()}`,
-      '',
-      '名称'.padEnd(26) + 'HTTP'.padEnd(7) + '大小'.padEnd(9) + '墙'.padEnd(4) + 'RSS'.padEnd(5) + '条目'.padEnd(6) + '时线'.padEnd(6) + 'mp4'.padEnd(5) + '封面'.padEnd(6) + 'NEXT'.padEnd(6) + '最新'.padEnd(6) + '结论',
-      '-'.repeat(125),
-    ];
-    for (const r of results) {
-      lines.push(
-        r.name.padEnd(26) +
-        String(r.http).padEnd(7) +
-        String(r.size).padEnd(9) +
-        (r.wall ? '是' : '否').padEnd(4) +
-        (r.isRss ? '是' : '否').padEnd(5) +
-        String(r.items).padEnd(6) +
-        String(r.timeline).padEnd(6) +
-        String(r.mp4).padEnd(5) +
-        String(r.altVideo).padEnd(6) +
-        String(r.nextData).padEnd(6) +
-        r.latest.padEnd(6) +
-        r.note
-      );
-    }
-    lines.push('', '说明：墙=验证墙/429限流；条目=RSS item数；时线=Nitter推文结构命中(能搜到用户)；mp4=视频直链数；封面=alt="Video"纯封面；NEXT=__NEXT_DATA__命中；最新=最新条目距今；★=可直接用于视频');
-    lines.push('提示：大小相同的多个 Nitter 域名为同源镜像，只能算一个源；nitter.space / ip6arpa.uk / catsarch.com 为独立源');
-    return new Response(lines.join('\n'), {
-      status: 200,
-      headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
-    });
-  }
-  // ─── 线上探针5结束 ────────────────────────────────────────────
-
   // ─── 线上探针结束 ──────────────────────────────────────────────
 
   // 2026-12-17：/reposts 后缀订阅——user 参数形如「用户名/reposts」时只抓转推 tab。
@@ -1579,7 +1335,7 @@ export async function onRequest({ request, env }) {
   const kv = env && env.RSS_VIDEO_CACHE;
   const forceFresh = url.searchParams.get('fresh') === '1';
   // reposts 订阅用独立缓存键，避免与同一用户名的普通订阅串内容
-  const cacheKey = `twrssv5:${username}:${maxItems}${isReposts ? ':reposts' : ''}`;
+  const cacheKey = `twrssv6:${username}:${maxItems}${isReposts ? ':reposts' : ''}`;
   if (kv && !forceFresh) {
     try {
       const cached = await kv.get(cacheKey, { type: "text" });
@@ -1599,17 +1355,18 @@ export async function onRequest({ request, env }) {
   }
 
   const fetchDiag = [];
-  // 方案 A（主力）：Nitter HTML 解析——xitter.cf 首位，视频为 <source src=mp4> 直链，
-  //   一次抓全文字+图片+视频（21 条含 15 个 mp4）。这是「视频只有预览图」的根治路径。
+  // 方案 A（主力）：Nitter HTML 解析——按 isReposts 选实例组（xitter.cf 系 / 独立源），
+  //   视频为 <source src=mp4> 直链，一次抓全文字+图片+视频。
   let rss = await fetchFromNitter(username, maxItems, fetchDiag, isReposts);
   let gotReal = !!rss;
 
-  // 方案 B：Nitter 全失败，回退 Syndication API
-  if (!rss) {
-    const syn = await fetchFromSyndication(username, maxItems);
-    gotReal = !!syn;
-    if (syn) {
-      rss = syn;
+  // 方案 B：Nitter 全失败，普通订阅回退 FxTwitter RSS（标准 RSS + mp4 直链，前端已兼容）。
+  //   reposts 订阅绝不走这里——FxTwitter 无转推语义，会串味，直接进 KV 归档。
+  if (!rss && !isReposts) {
+    const fx = await fetchFromFxTwitterRss(username, maxItems, fetchDiag);
+    gotReal = !!fx;
+    if (fx) {
+      rss = fx;
     }
   }
 
@@ -1624,7 +1381,7 @@ export async function onRequest({ request, env }) {
       const detail = fetchDiag.length ? fetchDiag.join('；') : '未知原因';
       rss = buildEmptyRss(
         username,
-        `所有数据源均不可用（Nitter HTML / Syndication）（${detail}）。可能是实例失效或 Twitter 风控限制，请稍后重试。`
+        `所有数据源均不可用（Nitter HTML / FxTwitter RSS）（${detail}）。可能是实例失效或 Twitter 风控限制，请稍后重试。`
       );
     }
   }
