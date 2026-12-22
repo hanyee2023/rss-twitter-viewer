@@ -1326,6 +1326,83 @@ export async function onRequest({ request, env }) {
   }
   // ─── 线上探针3结束 ────────────────────────────────────────────
 
+  // ─── 线上探针4：Syndication 结构采样（临时诊断，可删）──────────
+  // 用法：/twitter-rss?probe=4&user=NASA
+  // dump Syndication 页面 __NEXT_DATA__ 的 JSON 结构路径，确认现有解析器
+  // 的取值路径（props.pageProps.timeline.entries → tweet.entities.media → video_info.variants）
+  // 能否命中。只读，不读写 KV、不影响主链。
+  if (url.searchParams.get('probe') === '4') {
+    const u = (url.searchParams.get('user') || 'NASA').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 15) || 'NASA';
+    const lines = [`探针4 Syndication结构采样（Worker出口）用户=@${u}`];
+    const endpoint = 'https://syndication.twitter.com/srv/timeline-profile/screen-name/' + u;
+    try {
+      const res = await fetch(endpoint, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36', 'Accept': 'text/html' },
+        signal: AbortSignal.timeout(15000),
+      });
+      const body = await res.text();
+      lines.push(`HTTP ${res.status} 大小 ${body.length}`);
+      const m = body.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/)
+             || body.match(/__NEXT_DATA__[\s\S]*?<script[^>]*>([\s\S]*?)<\/script>/);
+      if (!m) {
+        lines.push('未找到 __NEXT_DATA__ 脚本块');
+        lines.push('片段: ' + body.slice(0, 300).replace(/\s+/g, ' '));
+      } else {
+        let data;
+        try {
+          data = JSON.parse(m[1].replace(/[\x00-\x1f]/g, ' '));
+          lines.push('JSON 解析成功');
+        } catch (e) {
+          lines.push('JSON 解析失败: ' + e.message);
+        }
+        if (data) {
+          const pp = data?.props?.pageProps;
+          lines.push('顶层 keys: ' + Object.keys(data).join(','));
+          lines.push('props.pageProps keys: ' + (pp ? Object.keys(pp).join(',') : '(无)'));
+          const entries = pp?.timeline?.entries;
+          lines.push('timeline.entries 存在: ' + !!entries + ' 长度: ' + (Array.isArray(entries) ? entries.length : '非数组'));
+          lines.push('contextProvider.hasResults: ' + String(pp?.contextProvider?.hasResults));
+          if (Array.isArray(entries) && entries.length) {
+            for (let i = 0; i < Math.min(2, entries.length); i++) {
+              const e = entries[i];
+              const t = e?.content?.tweet;
+              lines.push(`--- entry[${i}] keys: ${Object.keys(e || {}).join(',')} | content.tweet存在: ${!!t}`);
+              if (t) {
+                lines.push(`  tweet keys: ${Object.keys(t).join(',')}`);
+                lines.push(`  text: ${String(t.text || '').slice(0, 60)}`);
+                lines.push(`  created_at: ${t.created_at}`);
+                lines.push(`  conversation_id_str: ${t.conversation_id_str}`);
+                const media = t?.entities?.media;
+                lines.push(`  entities.media 存在: ${!!media} 长度: ${Array.isArray(media) ? media.length : '非数组'}`);
+                if (Array.isArray(media)) {
+                  for (let j = 0; j < Math.min(3, media.length); j++) {
+                    const mm = media[j];
+                    lines.push(`    media[${j}] type=${mm.type} media_url=${String(mm.media_url_https || '').slice(0, 70)}`);
+                    const vv = mm?.video_info?.variants;
+                    if (Array.isArray(vv)) {
+                      const mp4s = vv.filter(v => String(v.url || '').includes('.mp4'));
+                      lines.push(`      video_info.variants 数=${vv.length} 其中mp4=${mp4s.length}`);
+                      if (mp4s.length) lines.push(`      首个mp4: ${mp4s[0].url}`);
+                    }
+                  }
+                }
+              }
+            }
+          }
+          // 全文搜索 mp4 出现位置（判断是否集中在 entries 内）
+          lines.push('全文 video.twimg mp4 计数: ' + (body.match(/video\.twimg\.com[^"'< ]{5,140}\.mp4/g) || []).length);
+        }
+      }
+    } catch (e) {
+      lines.push('抓取失败: ' + (e && e.message ? e.message : String(e)));
+    }
+    return new Response(lines.join('\n'), {
+      status: 200,
+      headers: corsHeaders({ 'Content-Type': 'text/plain; charset=utf-8' }),
+    });
+  }
+  // ─── 线上探针4结束 ────────────────────────────────────────────
+
   // ─── 线上探针结束 ──────────────────────────────────────────────
 
   // 2026-12-17：/reposts 后缀订阅——user 参数形如「用户名/reposts」时只抓转推 tab。
