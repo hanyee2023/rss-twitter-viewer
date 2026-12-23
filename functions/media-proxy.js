@@ -16,7 +16,7 @@ const ALLOW_PROXY_HOSTS = [
   "770118.xyz",
   "taoo.xyz",
   "viet69z.sex",
-  "3go.fun",
+  "wrgn.xyz",
   "rsshub.app",
   "venexa.site",
   "aguea.com",
